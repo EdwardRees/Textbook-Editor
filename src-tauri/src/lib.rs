@@ -1,8 +1,10 @@
 // Thin shell: file access goes through the fs/dialog plugins; this layer adds tool detection,
 // the compiler runner (node + bundled cli.mjs) and the mdbook server manager.
+mod runner;
 mod servers;
 
 use serde::Serialize;
+use runner::{RunResult, RunnerState};
 use servers::{Emitter, Event, ServerInfo, ServerManager};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -100,6 +102,24 @@ async fn run_compiler(app: tauri::AppHandle, node: String, args: Vec<String>) ->
     .map_err(|e| e.to_string())?
 }
 
+/// Runs a Python file with a timeout (process group killed on expiry). `python` is the resolved interpreter path.
+#[tauri::command]
+async fn run_python(
+    runner: State<'_, Arc<RunnerState>>,
+    python: String,
+    file: String,
+    cwd: String,
+    timeout_secs: Option<u64>,
+    args: Option<Vec<String>>,
+) -> Result<RunResult, String> {
+    let runner = runner.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        runner.run_python(&python, &file, &cwd, timeout_secs.unwrap_or(10), &args.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn emitter(app: tauri::AppHandle) -> Emitter {
     Arc::new(move |e| match e {
         Event::Log { edition, line } => {
@@ -144,9 +164,11 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
         .manage(ServerManager::new())
+        .manage(Arc::new(RunnerState::default()))
         .invoke_handler(tauri::generate_handler![
             find_executable,
             run_compiler,
+            run_python,
             start_server,
             stop_server,
             stop_all_servers,
