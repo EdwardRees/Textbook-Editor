@@ -88,3 +88,21 @@ button.chapter { width: 100%; text-align: left; background: none; border: none; 
 .body.full { grid-template-columns: 260px 0 minmax(0, 1fr); }
 .body.full .center { display: none; }
 .body.wide { grid-template-columns: 260px minmax(0, 1fr) minmax(0, 1.2fr); }
+
+/* exercise panel */
+.center-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.center-body > .editor-wrap { flex: 1; min-height: 0; }
+.ex-toggle { display: flex; align-items: center; gap: 8px; padding: 3px 10px; border-top: 1px solid var(--border); background: var(--panel); font-size: 12px; }
+.exercises { height: 42%; min-height: 220px; display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--bg); }
+.ex-head, .ex-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 10px; font-size: 13px; }
+.ex-head { background: var(--panel); border-bottom: 1px solid var(--border); }
+.ex-note { padding: 3px 10px; font-size: 12px; }
+.ex-note.warn { color: #b7791f; }
+.ex-empty { margin: auto; text-align: center; padding: 16px; }
+.muted { color: var(--muted); }
+.ex-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.ex-edit { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.code-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.code-editor .cm-host { flex: 1; border-right: none; min-height: 0; }
+.ex-out { overflow: auto; padding: 6px 8px; font: 12px/1.4 ui-monospace, Menlo, monospace; background: var(--panel); }
+.line.info { color: var(--fg); }

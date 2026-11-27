@@ -59,18 +59,70 @@ function syncDir(from: string, to: string) {
   for (const e of fs.readdirSync(to)) if (!names.has(e)) fs.rmSync(path.join(to, e), { recursive: true, force: true });
 }
 
-/** Static checks that don't need any output: missing chapters, broken refs, missing solutions. */
+/** Chapter folders whose name matches an `{{exercise <prefix>/...}}` prefix (same rule as resolveExerciseDir). */
+export function prefixMatches(dirs: string[], prefix: string): string[] {
+  return dirs.filter((d) => d === prefix || d.startsWith(prefix + "-"));
+}
+
+/** Static checks that don't need any output: missing chapters, broken refs, missing solutions, orphans, duplicates. */
 export function validate(root: string): Issue[] {
   const cfg = loadConfig(root);
   const issues: Issue[] = [];
-  for (const slug of cfg.parts.flatMap((p) => p.chapters)) {
+  const listed = cfg.parts.flatMap((p) => p.chapters);
+
+  // chapters listed more than once
+  const seenSlugs = new Set<string>();
+  for (const slug of listed) {
+    if (seenSlugs.has(slug)) issues.push({ level: "error", message: `chapter "${slug}" is listed more than once in book.yaml` });
+    seenSlugs.add(slug);
+  }
+
+  // folders on disk (with or without chapter.md)
+  const chaptersDir = path.join(root, "chapters");
+  let onDisk: string[] = [];
+  try {
+    onDisk = fs.readdirSync(chaptersDir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name);
+  } catch {
+    /* no chapters dir: every listed chapter is reported missing below */
+  }
+  for (const d of onDisk) {
+    if (!seenSlugs.has(d)) issues.push({ level: "warning", file: `chapters/${d}`, message: `chapter folder "${d}" is not listed in book.yaml` });
+  }
+
+  // chapter prefixes shared by several folders make `{{exercise chNN/exN}}` ambiguous
+  const byPrefix = new Map<string, string[]>();
+  for (const d of onDisk) {
+    const i = d.indexOf("-");
+    const p = i > 0 ? d.slice(0, i) : d;
+    byPrefix.set(p, [...(byPrefix.get(p) ?? []), d]);
+  }
+  for (const [p, dirs] of byPrefix) {
+    if (dirs.length > 1) issues.push({ level: "warning", message: `chapters ${dirs.join(", ")} share the prefix "${p}", so {{exercise ${p}/exN}} is ambiguous` });
+  }
+
+  for (const slug of [...seenSlugs]) {
     const ch = loadChapter(root, slug);
     if (!ch) {
-      issues.push({ level: "error", message: `chapter "${slug}" listed in book.yaml has no chapters/${slug}/chapter.md` });
+      issues.push({ level: "error", file: `chapters/${slug}`, message: `chapter "${slug}" listed in book.yaml has no chapters/${slug}/chapter.md` });
       continue;
     }
-    // dry-run student processing to collect reference errors
-    issues.push(...processChapter(ch.source, "student", (r) => loadExercise(root, r), `chapters/${slug}/chapter.md`).issues);
+    // dry-run student processing to collect reference errors; ambiguous prefixes are errors when actually used
+    const file = `chapters/${slug}/chapter.md`;
+    const ambiguous: string[] = [];
+    const res = processChapter(
+      ch.source,
+      "student",
+      (r) => {
+        const prefix = r.split("/")[0];
+        if (prefix && prefixMatches(onDisk, prefix).length > 1 && !ambiguous.includes(r)) ambiguous.push(r);
+        return loadExercise(root, r);
+      },
+      file,
+    );
+    issues.push(...res.issues);
+    for (const r of ambiguous) {
+      issues.push({ level: "error", file, message: `exercise reference "${r}" is ambiguous: ${prefixMatches(onDisk, r.split("/")[0]).join(", ")} all match` });
+    }
     const exDir = path.join(ch.dir, "exercises");
     if (fs.existsSync(exDir)) {
       for (const d of fs.readdirSync(exDir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
@@ -116,6 +168,7 @@ export function build(opts: BuildOptions): BuildResult {
     for (const part of cfg.parts) {
       if (part.title) summary.push(`# ${part.title}`, "");
       for (const slug of part.chapters) {
+        if (generated.has(`${slug}.md`)) continue; // listed twice (validate reports it)
         const ch = loadChapter(root, slug)!;
         const res = processChapter(ch.source, edition, (r) => loadExercise(root, r), `chapters/${slug}/chapter.md`);
         issues.push(...res.issues);

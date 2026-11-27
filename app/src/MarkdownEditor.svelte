@@ -51,6 +51,15 @@
     }
   }
 
+  /** Inserts text at the cursor (replacing any selection) and keeps focus in the editor. */
+  export function insertAtCursor(make: (doc: string, pos: number) => string): void {
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    const insert = make(view.state.doc.toString(), from);
+    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+    view.focus();
+  }
+
   onMount(() => {
     view = new EditorView({
       parent: host,

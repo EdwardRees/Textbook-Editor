@@ -2,25 +2,21 @@
 // Pure decisions live in viewer.ts (unit tested); this file only wires them to Tauri.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { homeDir } from "@tauri-apps/api/path";
 import {
   EDITIONS, RebuildScheduler, lineLevel, mergeSettings, missingToolMessage, neededEditions, reconcile, reduceStatus,
-  toolCandidates, type Edition, type ProjectSettings, type ServerStatus, type StatusEvent, type ViewerMode,
+  serializeProjectSettings, type Edition, type ProjectSettings, type ServerStatus, type StatusEvent, type ViewerMode,
 } from "./viewer.ts";
+import { defaultKV, loadGlobalSettings, loadToolPaths, projectKey, readObject, writeObject } from "./settings.ts";
+import { detectTool } from "./tools.ts";
+import { countIssues, parseIssues, type Issue } from "./validation.ts";
 
 export interface LogLine { text: string; level: "error" | "warning" | "info"; }
 type Tool = "mdbook" | "node";
 
-const SETTINGS_KEY = (root: string) => `textbook-editor:settings:${root}`;
-const TOOLS_KEY = "textbook-editor:tool-paths";
 const IDLE_STOP_MS = 5000;
 const READY_TIMEOUT_MS = 90_000;
 const MAX_LOG = 2000;
 
-const read = (k: string): unknown => {
-  try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; }
-};
-const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class ViewerSession {
@@ -35,32 +31,39 @@ export class ViewerSession {
   /** bumped to force iframes to reload */
   reloadTick = $state(0);
   leakResult: "" | "clean" | "leaks" = $state("");
+  /** live validation result for the open project (null until the first run finishes) */
+  issues: Issue[] = $state([]);
+  validated = $state(false);
+  validating = $state(false);
 
   private unlisten: UnlistenFn[] = [];
   private chain: Promise<unknown> = Promise.resolve();
   private idleTimers: Partial<Record<Edition, ReturnType<typeof setTimeout>>> = {};
   private scheduler = new RebuildScheduler(() => this.regenerate(), 400);
+  private validator = new RebuildScheduler(() => this.validate(), 700);
   private gen = 0; // bumped on project switch so stale async work gives up
 
   async init() {
-    this.unlisten.push(
-      await listen<{ line: string }>("build-log", (e) => this.addLog(e.payload.line)),
-      await listen<{ edition: Edition; line: string }>("server-log", (e) => {
-        this.addLog(`[mdbook ${e.payload.edition}] ${e.payload.line.trim()}`, /\bERROR\b/.test(e.payload.line) ? "error" : "info");
-        this.apply(e.payload.edition, { type: "log", line: e.payload.line });
-      }),
-      await listen<{ edition: Edition; code: number | null }>("server-exit", (e) => {
-        this.addLog(`[mdbook ${e.payload.edition}] exited unexpectedly (code ${e.payload.code})`, "error");
-        this.ports[e.payload.edition] = null;
-        this.apply(e.payload.edition, { type: "exit", code: e.payload.code });
-      }),
-    );
+    // Push one at a time so dispose() can release the ones that registered if a later listen() fails.
+    this.unlisten.push(await listen<{ line: string }>("build-log", (e) => this.addLog(e.payload.line)));
+    this.unlisten.push(await listen<{ edition: Edition; line: string }>("server-log", (e) => {
+      this.addLog(`[mdbook ${e.payload.edition}] ${e.payload.line.trim()}`, /\bERROR\b/.test(e.payload.line) ? "error" : "info");
+      this.apply(e.payload.edition, { type: "log", line: e.payload.line });
+    }));
+    this.unlisten.push(await listen<{ edition: Edition; code: number | null }>("server-exit", (e) => {
+      this.addLog(`[mdbook ${e.payload.edition}] exited unexpectedly (code ${e.payload.code})`, "error");
+      this.ports[e.payload.edition] = null;
+      this.apply(e.payload.edition, { type: "exit", code: e.payload.code });
+    }));
   }
 
   dispose() {
     this.unlisten.forEach((u) => u());
     this.unlisten = [];
     this.scheduler.cancel();
+    this.validator.cancel();
+    for (const e of EDITIONS) clearTimeout(this.idleTimers[e]);
+    this.idleTimers = {};
     void invoke("stop_all_servers").catch(() => {});
   }
 
@@ -72,7 +75,9 @@ export class ViewerSession {
   }
   clearLog() { this.log = []; }
   private apply(e: Edition, ev: StatusEvent) { this.status[e] = reduceStatus(this.status[e], ev); }
-  private saveSettings() { if (this.root) write(SETTINGS_KEY(this.root), $state.snapshot(this.settings)); }
+  private saveSettings() {
+    if (this.root) writeObject(defaultKV(), projectKey(this.root), serializeProjectSettings($state.snapshot(this.settings)));
+  }
   /** Serialise all start/stop/compile work so editions are built one after another. */
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const p = this.chain.then(fn, fn);
@@ -83,28 +88,34 @@ export class ViewerSession {
 
   // ---- tools -------------------------------------------------------------------------------
   async detectTools() {
-    let home = "";
-    try { home = await homeDir(); } catch { /* ignore */ }
-    home = home.replace(/\/$/, "");
-    const overrides = (read(TOOLS_KEY) ?? {}) as Partial<Record<Tool, string>>;
+    const overrides = loadToolPaths();
     for (const t of ["mdbook", "node"] as Tool[]) {
-      try {
-        this.paths[t] = await invoke<string | null>("find_executable", { name: t, candidates: toolCandidates(t, home, overrides[t]) });
-      } catch { this.paths[t] = null; }
+      try { this.paths[t] = (await detectTool(t, overrides)).path; } catch { this.paths[t] = null; }
     }
     const missing = (["node", "mdbook"] as Tool[]).filter((t) => !this.paths[t]);
     this.toolError = missing.map(missingToolMessage).join(" ");
   }
 
+  /** After the user changed tool paths in Settings: detect again and start whatever was waiting for tools. */
+  async redetect() {
+    await this.detectTools();
+    if (this.root) { void this.requestValidationNow(); await this.reconcileNow(); }
+  }
+
   // ---- project lifecycle -------------------------------------------------------------------
   async open(root: string) {
     await this.close();
-    this.gen++;
+    const gen = ++this.gen;
     this.root = root;
-    this.settings = mergeSettings(read(SETTINGS_KEY(root)));
+    const g = loadGlobalSettings();
+    this.settings = mergeSettings(readObject(defaultKV(), projectKey(root)), { previewOnSave: g.previewOnSave, keepWarm: g.keepWarm });
     this.log = [];
     this.leakResult = "";
+    this.issues = [];
+    this.validated = false;
     await this.detectTools();
+    if (this.gen !== gen) return;
+    void this.requestValidationNow();
     await this.reconcileNow();
   }
 
@@ -112,6 +123,11 @@ export class ViewerSession {
   async close() {
     this.gen++;
     this.scheduler.cancel();
+    this.validator.cancel();
+    this.issues = [];
+    this.validated = false;
+    this.validating = false;
+    this.busy = "";
     for (const e of EDITIONS) clearTimeout(this.idleTimers[e]);
     this.idleTimers = {};
     try { await invoke("stop_all_servers"); } catch { /* ignore */ }
@@ -140,10 +156,39 @@ export class ViewerSession {
     });
   }
 
-  /** Called after the editor autosaves a chapter. */
+  /** Called after the editor autosaves a chapter or exercise file. */
   onSaved() {
+    this.requestValidation();
     if (this.settings.previewOnSave && this.running().length) this.scheduler.request();
   }
+
+  // ---- validation --------------------------------------------------------------------------
+  /** Debounced; call after anything that changes the project (saves, book.yaml edits). */
+  requestValidation() { if (this.root) this.validator.request(); }
+  requestValidationNow(): Promise<void> { return this.validator.flush(); }
+
+  /** Runs `validate --json` through the bundled compiler. Returns the issues (also stored in `issues`). */
+  async validate(): Promise<Issue[]> {
+    const root = this.root;
+    const gen = this.gen;
+    if (!root || !this.paths.node) return this.issues;
+    this.validating = true;
+    try {
+      const r = await invoke<{ stdout: string; stderr: string; code: number }>("run_compiler_capture", {
+        node: this.paths.node, args: ["validate", root, "--json"],
+      });
+      const issues = r.stdout.trim() ? parseIssues(r.stdout) : [{ level: "error" as const, message: `Validation did not run: ${r.stderr.trim() || "no output"}` }];
+      if (this.gen === gen) { this.issues = issues; this.validated = true; }
+      return issues;
+    } catch (e) {
+      const issues: Issue[] = [{ level: "error", message: `Validation did not run: ${e}` }];
+      if (this.gen === gen) { this.issues = issues; this.validated = true; }
+      return issues;
+    } finally {
+      if (this.gen === gen) this.validating = false;
+    }
+  }
+  get errorCount() { return countIssues(this.issues).errors; }
 
   /** Manual refresh: regenerate now and reload the iframes. */
   async refresh() {
@@ -159,14 +204,24 @@ export class ViewerSession {
     const root = this.root;
     this.busy = "build";
     this.scheduler.cancel();
+    this.validator.cancel();
     const wasRunning = this.running();
     try {
+      // Validate first: the compiler refuses to build on errors, so do not disturb running servers for nothing.
+      this.addLog("--- Validating project ---");
+      const issues = await this.validate();
+      for (const i of issues) this.addLog(`${i.level.toUpperCase()}${i.file ? " " + i.file : ""}: ${i.message}`, i.level);
+      if (issues.some((i) => i.level === "error")) {
+        this.addLog("--- Build blocked: fix the validation errors above (see the Validation panel) ---", "error");
+        return;
+      }
       // A clean build wipes build/<edition>, which would break a running `mdbook serve`'s watch dir.
       await this.stopServers(wasRunning);
       this.addLog("--- Build started ---");
       const code = await this.enqueue(() => this.compile(["build", root, "--mdbook", this.paths.mdbook!]));
       this.addLog(code === 0 ? "--- Build finished OK ---" : "--- Build finished with errors ---", code === 0 ? "info" : "error");
-      this.leakResult = code === 0 ? "clean" : this.leakResult;
+      // A failed build may or may not be a leak failure; do not keep showing a stale "No leaks".
+      this.leakResult = code === 0 ? "clean" : "";
     } finally {
       this.busy = "";
     }

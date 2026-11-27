@@ -58,3 +58,22 @@ Architecture
 - **Check student build** runs `leakCheck` on `build/student` and lists findings in the Build log.
 
 CLI additions: `--no-clean` (in-place update) and `--edition <name>`.
+
+## Exercise editor and runner (Phase 4)
+
+Use "Show exercises" under the chapter editor. It lists `chapters/<slug>/exercises/*/` for the selected chapter, with
+Prompt / Starter / Solution / Tests tabs (CodeMirror, markdown or python, debounced autosave, Cmd/Ctrl+S).
+- **New exercise** creates the next free `exN` with template `prompt.md`, `starter.py`, `solution.py`. A missing file shows
+  a "Create" button; missing prompt/starter/solution are flagged with `!` (tests are optional).
+- **Insert marker** puts `{{exercise <prefix>/<exN>}}` at the chapter editor cursor. The prefix is the folder name before the
+  first `-` (`ch02-loops` -> `ch02`), which is what `resolveExerciseDir` matches; a note appears if two chapters share a prefix.
+- **Run starter / Run solution / Run tests** run `python3 -B -u <file>` with cwd set to the exercise folder (so tests.py can
+  `from solution import total`). Pending edits are saved first. Default timeout 10 s (field in the panel); on timeout the whole
+  process group is SIGKILLed. Only one run per exercise at a time; output is capped at 256 KB per stream.
+- Rust command `run_python(python, file, cwd, timeoutSecs, args?) -> {stdout, stderr, exit_code, timed_out}`
+  (`src-tauri/src/runner.rs`, async via spawn_blocking). Python is found in `/opt/homebrew/bin`, `/usr/local/bin`,
+  `~/.pyenv/shims`, `~/.local/bin`, `~/.asdf/shims`, `/usr/bin` (python3, then python), then PATH; override with
+  `{"python": "/path/to/python"}` in the `textbook-editor:tool-paths` localStorage object.
+- Pure logic (`app/src/lib/exerciseModel.ts`) is tested in `tests/exercises.test.ts`; `cargo test` covers success, nonzero
+  exit, stderr, timeout with process-tree kill, the one-run lock, and the real `example/` exercise (starter, solution, tests.py).
+- Added one Tauri permission: `fs:allow-read-dir`. Custom commands need none.

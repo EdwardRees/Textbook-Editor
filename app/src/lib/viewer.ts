@@ -146,17 +146,28 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   fullWidthViewer: false,
 };
 
-export function mergeSettings(raw: unknown): ProjectSettings {
-  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const d = DEFAULT_SETTINGS;
+/** Schema version of the per-project blob (see settings.ts for the global one). */
+export const PROJECT_SETTINGS_VERSION = 1;
+
+/**
+ * Per-project settings from stored JSON. Missing/invalid keys fall back to `defaults` (the global defaults),
+ * unknown keys are dropped, a missing version is treated as the legacy (compatible) v0 shape, and a blob written
+ * by a newer schema is ignored entirely.
+ */
+export function mergeSettings(raw: unknown, defaults: Partial<ProjectSettings> = {}): ProjectSettings {
+  let r = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  if (typeof r.version === "number" && r.version > PROJECT_SETTINGS_VERSION) r = {};
+  const d = { ...DEFAULT_SETTINGS, ...defaults };
   return {
-    viewerMode: r.viewerMode === "split" ? "split" : "single",
-    activeEdition: r.activeEdition === "instructor" ? "instructor" : "student",
+    viewerMode: r.viewerMode === "split" ? "split" : r.viewerMode === "single" ? "single" : d.viewerMode,
+    activeEdition: r.activeEdition === "instructor" ? "instructor" : r.activeEdition === "student" ? "student" : d.activeEdition,
     previewOnSave: typeof r.previewOnSave === "boolean" ? r.previewOnSave : d.previewOnSave,
     keepWarm: typeof r.keepWarm === "boolean" ? r.keepWarm : d.keepWarm,
     fullWidthViewer: typeof r.fullWidthViewer === "boolean" ? r.fullWidthViewer : d.fullWidthViewer,
   };
 }
+
+export const serializeProjectSettings = (s: ProjectSettings) => ({ version: PROJECT_SETTINGS_VERSION, ...s });
 
 /** Classifies a compiler output line for the log panel. */
 export function lineLevel(line: string): "error" | "warning" | "info" {

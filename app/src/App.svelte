@@ -2,8 +2,10 @@
   import { onMount } from "svelte";
   import ChapterTree from "./ChapterTree.svelte";
   import MarkdownEditor from "./MarkdownEditor.svelte";
+  import ExercisePanel from "./ExercisePanel.svelte";
   import BookViewer from "./BookViewer.svelte";
   import BuildLog from "./BuildLog.svelte";
+  import { markerInsertion } from "./lib/exerciseModel.ts";
   import { ViewerSession } from "./lib/session.svelte.ts";
   import {
     parseParts, parseTitle, serializeParts, addChapter, allSlugs, slugify, uniqueSlug, extractTitle, type Part,
@@ -22,6 +24,8 @@
   let content: string | null = $state(null);
   let error = $state("");
   let busy = $state(false);
+  let editor: MarkdownEditor | undefined = $state();
+  let showExercises = $state(false);
   const session = new ViewerSession();
 
   async function openProject(path: string) {
@@ -154,7 +158,23 @@
         {#if selected && content !== null}
           {#key selected}
             {@const slug = selected}
-            <MarkdownEditor initial={content} onsave={(t) => saveCurrent(slug, t)} />
+            <div class="center-body">
+              <MarkdownEditor bind:this={editor} initial={content} onsave={(t) => saveCurrent(slug, t)} />
+              <div class="ex-toggle">
+                <button class="small" onclick={() => (showExercises = !showExercises)} aria-expanded={showExercises}>
+                  {showExercises ? "Hide exercises" : "Show exercises"}
+                </button>
+              </div>
+              {#if showExercises}
+                <ExercisePanel
+                  root={root!}
+                  {slug}
+                  allSlugs={allSlugs(parts)}
+                  oninsert={(m) => editor?.insertAtCursor((doc, pos) => markerInsertion(doc, pos, m))}
+                  onsaved={() => session.onSaved()}
+                />
+              {/if}
+            </div>
           {/key}
         {:else}
           <div class="placeholder">Select a chapter to edit.</div>

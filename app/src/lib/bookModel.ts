@@ -127,3 +127,25 @@ export function extractTitle(markdown: string, fallback: string): string {
 export function newChapterMarkdown(title: string): string {
   return `# ${title}\n\n`;
 }
+
+export function parseLeakMarkers(text: string): string[] {
+  try {
+    const raw = YAML.parse(text) ?? {};
+    return Array.isArray(raw.leak_markers) ? raw.leak_markers.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Replaces `leak_markers` in book.yaml text, preserving every other key and comment. Empty list removes the key. */
+export function setLeakMarkers(originalText: string, markers: string[]): string {
+  const doc = YAML.parseDocument(originalText);
+  if (doc.contents == null || !YAML.isMap(doc.contents)) doc.contents = doc.createNode({}) as any;
+  const list = markers.map((m) => m.trim()).filter(Boolean);
+  if (list.length) {
+    const seq = doc.createNode(list) as YAML.YAMLSeq;
+    seq.flow = true;
+    doc.set("leak_markers", seq);
+  } else doc.delete("leak_markers");
+  return doc.toString();
+}

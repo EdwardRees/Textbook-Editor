@@ -99,3 +99,30 @@ test("clean:false picks up edits and never leaves solutions in student", () => {
   assert.ok(!s("student", "ch02-loops.md").includes("result += n"));
   assert.ok(s("instructor", "ch02-loops.md").includes("result += n"));
 });
+
+test("validate: orphan folders, duplicate listing, shared prefixes, missing chapter.md", () => {
+  const root = tmpProject();
+  const w = (f: string, c: string) => {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.writeFileSync(path.join(root, f), c);
+  };
+  w("chapters/ch03-orphan/chapter.md", "# Orphan\n");
+  w("chapters/ch02-more/chapter.md", "# More\n{{exercise ch02/ex1}}\n");
+  fs.writeFileSync(path.join(root, "book.yaml"), "title: T\nchapters: [ch01-intro, ch02-loops, ch02-more, ch01-intro, ch09-gone]\n");
+  const issues = validate(root);
+  const has = (re: RegExp, level?: string) => issues.some((i) => re.test(i.message) && (!level || i.level === level));
+  assert.ok(has(/"ch03-orphan" is not listed/, "warning"));
+  assert.ok(has(/"ch01-intro" is listed more than once/, "error"));
+  assert.ok(has(/ch02-loops, ch02-more share the prefix "ch02"/, "warning"));
+  assert.ok(has(/"ch02\/ex1" is ambiguous/, "error"));
+  assert.ok(has(/"ch09-gone" listed in book.yaml has no/, "error"));
+});
+
+test("validate: orphan alone is only a warning and build still succeeds", () => {
+  const root = tmpProject();
+  fs.mkdirSync(path.join(root, "chapters/ch07-draft"), { recursive: true });
+  const issues = validate(root);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].level, "warning");
+  assert.ok(build({ root, mdbook: false }).ok);
+});

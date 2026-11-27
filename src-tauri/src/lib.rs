@@ -54,6 +54,13 @@ fn compiler_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         tried.push(res.join("cli.mjs"));
         tried.push(res.join("dist-compiler").join("cli.mjs"));
     }
+    // macOS bundle layout fallback: <exe dir>/../Resources/cli.mjs (in case resource_dir() is unavailable)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            tried.push(dir.join("../Resources/cli.mjs"));
+            tried.push(dir.join("cli.mjs"));
+        }
+    }
     // dev / debug builds run from the repo
     tried.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist-compiler/cli.mjs"));
     tried
@@ -61,6 +68,83 @@ fn compiler_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .find(|p| p.exists())
         .cloned()
         .ok_or_else(|| "Compiler bundle dist-compiler/cli.mjs not found. Run `npm run build:compiler`.".to_string())
+}
+
+/// Path of the bundled compiler script (or the reason it was not found); shown in Settings.
+#[tauri::command]
+fn compiler_path(app: tauri::AppHandle) -> Result<String, String> {
+    compiler_script(&app).map(|p| p.to_string_lossy().into_owned())
+}
+
+#[derive(Serialize)]
+struct Captured {
+    stdout: String,
+    stderr: String,
+    code: i32,
+}
+
+/// Runs the bundled compiler CLI and returns its stdout/stderr (no log events). Used for `validate --json`.
+#[tauri::command]
+async fn run_compiler_capture(app: tauri::AppHandle, node: String, args: Vec<String>) -> Result<Captured, String> {
+    let script = compiler_script(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = Command::new(&node)
+            .arg(&script)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not start {node}: {e}"))?;
+        Ok(Captured {
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: out.status.code().unwrap_or(-1),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// First line of `<path> --version` (stdout, else stderr); gives up and kills the process after `secs`.
+pub fn version_of(path: &str, secs: u64) -> Result<String, String> {
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not start {path}: {e}"))?;
+    let (mut o, mut e) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let ho = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut o, &mut s);
+        s
+    });
+    let he = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut e, &mut s);
+        s
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("timed out".into());
+            }
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    let (out, err) = (ho.join().unwrap_or_default(), he.join().unwrap_or_default());
+    let text = if out.trim().is_empty() { err } else { out };
+    text.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string).ok_or_else(|| "no output".to_string())
+}
+
+#[tauri::command]
+async fn tool_version(path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || version_of(&path, 5).ok()).await.ok().flatten()
 }
 
 /// Runs the bundled compiler CLI with node, streaming each output line as a `build-log` event.
@@ -167,6 +251,9 @@ pub fn run() {
         .manage(Arc::new(RunnerState::default()))
         .invoke_handler(tauri::generate_handler![
             find_executable,
+            tool_version,
+            compiler_path,
+            run_compiler_capture,
             run_compiler,
             run_python,
             start_server,
@@ -186,4 +273,32 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_of;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(name: &str, body: &str) -> String {
+        let p = std::env::temp_dir().join(format!("tb-ver-{}-{name}", std::process::id()));
+        std::fs::write(&p, body).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn version_first_line_stdout_or_stderr() {
+        let a = script("a", "#!/bin/sh\necho 'mdbook v0.5.1'\necho more\n");
+        assert_eq!(version_of(&a, 5).unwrap(), "mdbook v0.5.1");
+        let b = script("b", "#!/bin/sh\necho 'Python 3.12.1' >&2\n");
+        assert_eq!(version_of(&b, 5).unwrap(), "Python 3.12.1");
+        assert!(version_of("/nonexistent/tool", 5).is_err());
+    }
+
+    #[test]
+    fn version_times_out() {
+        let c = script("c", "#!/bin/sh\nsleep 5\n");
+        assert_eq!(version_of(&c, 1).unwrap_err(), "timed out");
+    }
 }
