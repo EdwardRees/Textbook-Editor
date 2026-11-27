@@ -1,0 +1,5 @@
+title: Python Through Projects
+leak_markers: ["INSTRUCTOR-ONLY"]
+parts:
+  - title: Foundations
+    chapters: [ch01-intro, ch02-loops]
