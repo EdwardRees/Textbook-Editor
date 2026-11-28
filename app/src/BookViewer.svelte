@@ -33,7 +33,7 @@
       </div>
     {/if}
     <button onclick={preview} disabled={!slug} title="Reload the viewer at the selected chapter">Preview this chapter</button>
-    <button onclick={() => session.refresh()} title="Regenerate edition sources and reload">Refresh</button>
+    <button onclick={() => session.refresh().catch(session.fail)} title="Regenerate edition sources and reload">Refresh</button>
     <span class="spacer"></span>
     <button onclick={() => session.setFullWidth(!s.fullWidthViewer)} title="Toggle full-width viewer">
       {s.fullWidthViewer ? "Show editor" : "Full width"}
@@ -43,8 +43,9 @@
     <label><input type="checkbox" checked={s.previewOnSave} onchange={(e) => session.setPreviewOnSave(e.currentTarget.checked)} /> Preview on save</label>
     <label><input type="checkbox" checked={s.keepWarm} onchange={(e) => session.setKeepWarm(e.currentTarget.checked)} /> Keep both servers warm</label>
     <span class="spacer"></span>
-    <button disabled={!!session.busy} onclick={() => session.fullBuild()}>{session.busy === "build" ? "Building..." : "Build"}</button>
-    <button disabled={!!session.busy} onclick={() => session.leakCheck()}>{session.busy === "leak" ? "Checking..." : "Check student build"}</button>
+    <button disabled={!!session.busy} onclick={() => session.fullBuild().catch(session.fail)} title={session.errorCount ? `${session.errorCount} validation error(s): the build will be blocked` : "Validate, then build both editions and leak-check"}>{session.busy === "build" ? "Building..." : "Build"}</button>
+    <button disabled={!!session.busy} onclick={() => session.leakCheck().catch(session.fail)}>{session.busy === "leak" ? "Checking..." : "Check student build"}</button>
+    {#if session.errorCount}<span class="err" title="Open the Validation panel in the top bar">Fix {session.errorCount} error{session.errorCount === 1 ? "" : "s"} to build</span>{/if}
     {#if session.leakResult === "clean"}<span class="ok">No leaks</span>{:else if session.leakResult === "leaks"}<span class="err">Leaks found</span>{/if}
   </div>
   {#if session.toolError}<div class="banner" role="alert">{session.toolError}</div>{/if}

@@ -1,0 +1,9 @@
+{
+  "name": "svelte-check-tool",
+  "private": true,
+  "description": "Isolated install so svelte-check can use TypeScript 5 while the repo itself uses TypeScript 7",
+  "devDependencies": {
+    "svelte-check": "^4.3.0",
+    "typescript": "~5.9.0"
+  }
+}

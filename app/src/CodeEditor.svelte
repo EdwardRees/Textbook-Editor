@@ -22,23 +22,34 @@
   let errMsg = $state("");
   let dirty = false;
 
-  /** Writes pending edits now (also used before running code). */
-  export async function flush(): Promise<void> {
+  // svelte-ignore state_referenced_locally
+  const saveAtMount = onsave; // fixed at mount: a late save must go to the file this editor was opened for
+  let chain: Promise<boolean> = Promise.resolve(true);
+
+  /** Writes pending edits now (also used before running code). Saves never overlap; true when nothing is left unsaved. */
+  export function flush(): Promise<boolean> {
     clearTimeout(timer);
-    if (!view || !dirty) return;
+    chain = chain.then(doSave);
+    return chain;
+  }
+
+  async function doSave(): Promise<boolean> {
+    if (!view || !dirty) return true;
     const snapshot = view.state.doc.toString();
     status = "saving";
     try {
-      await onsave(snapshot);
+      await saveAtMount(snapshot);
       if (view && view.state.doc.toString() === snapshot) {
         dirty = false;
         status = "saved";
       } else {
         status = "unsaved";
       }
+      return !dirty;
     } catch (e) {
       status = "error";
       errMsg = String(e);
+      return false;
     }
   }
 
@@ -57,7 +68,7 @@
             dirty = true;
             status = "unsaved";
             clearTimeout(timer);
-            timer = setTimeout(flush, DEBOUNCE_MS);
+            timer = setTimeout(() => void flush(), DEBOUNCE_MS);
           }),
         ],
       }),
@@ -65,6 +76,7 @@
   });
 
   onDestroy(() => {
+    clearTimeout(timer);
     void flush();
     view?.destroy();
   });
@@ -76,7 +88,7 @@
       {status === "saved" ? "Saved" : status === "saving" ? "Saving…" : status === "unsaved" ? "Unsaved changes" : "Save failed"}
     </span>
     {#if status === "error"}<span class="err">{errMsg}</span>{/if}
-    <button class="small" onclick={flush} disabled={status === "saved"}>Save (Ctrl/Cmd+S)</button>
+    <button class="small" onclick={() => void flush()} disabled={status === "saved"}>Save (Ctrl/Cmd+S)</button>
   </div>
   <div class="cm-host" bind:this={host}></div>
 </div>

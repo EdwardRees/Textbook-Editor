@@ -31,13 +31,25 @@
     LanguageDescription.of({ name: "Python", alias: ["py", "python3"], load: async () => python() }),
   ];
 
-  async function save() {
+  // The save target is fixed at mount: the parent re-keys this component per chapter, and a late save
+  // (e.g. on destroy) must still go to the chapter this editor was opened for.
+  // svelte-ignore state_referenced_locally
+  const saveAtMount = onsave;
+  let chain: Promise<boolean> = Promise.resolve(true);
+
+  /** Writes pending edits now. Saves never overlap; resolves true when nothing is left unsaved. */
+  export function flush(): Promise<boolean> {
     clearTimeout(timer);
-    if (!view || !dirty) return;
+    chain = chain.then(doSave);
+    return chain;
+  }
+
+  async function doSave(): Promise<boolean> {
+    if (!view || !dirty) return true;
     const snapshot = view.state.doc.toString();
     status = "saving";
     try {
-      await onsave(snapshot);
+      await saveAtMount(snapshot);
       if (view && view.state.doc.toString() === snapshot) {
         dirty = false;
         status = "saved";
@@ -45,11 +57,14 @@
         status = "unsaved";
       }
       onsaved?.(snapshot);
+      return !dirty;
     } catch (e) {
       status = "error";
       errMsg = String(e);
+      return false;
     }
   }
+  const save = () => void flush();
 
   /** Inserts text at the cursor (replacing any selection) and keeps focus in the editor. */
   export function insertAtCursor(make: (doc: string, pos: number) => string): void {
@@ -69,7 +84,7 @@
           basicSetup,
           EditorView.lineWrapping,
           markdown({ codeLanguages }),
-          keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(), true) }]),
+          keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (save(), true) }]),
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return;
             text = u.state.doc.toString();
@@ -84,7 +99,8 @@
   });
 
   onDestroy(() => {
-    void save(); // flush pending edits when switching chapters
+    clearTimeout(timer);
+    void flush(); // safety net: the parent normally flushes (and checks the result) before switching chapters
     view?.destroy();
   });
 </script>
@@ -95,7 +111,7 @@
       {status === "saved" ? "Saved" : status === "saving" ? "Saving…" : status === "unsaved" ? "Unsaved changes" : "Save failed"}
     </span>
     {#if status === "error"}<span class="err">{errMsg}</span>{/if}
-    <button class="small" onclick={save} disabled={status === "saved"}>Save (Ctrl/Cmd+S)</button>
+    <button class="small" onclick={() => void flush()} disabled={status === "saved"}>Save (Ctrl/Cmd+S)</button>
   </div>
   <div class="split">
     <div class="cm-host" bind:this={host}></div>

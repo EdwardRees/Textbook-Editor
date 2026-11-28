@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import CodeEditor from "./CodeEditor.svelte";
   import {
     EXERCISE_FILES, TESTS_TEMPLATE, REQUIRED_FILES, DEFAULT_TIMEOUT_SECS, exerciseMarker, exerciseTemplates,
@@ -20,8 +20,12 @@
     oninsert: (marker: string) => void;
     /** Called after an exercise file was written (lets the viewer regenerate). */
     onsaved?: () => void;
+    /** exercise timeout (seconds) this panel starts with */
+    defaultTimeout?: number;
+    /** selects an exercise when it changes (used to jump here from the validation panel) */
+    focus?: { exercise: string; n: number } | null;
   }
-  let { root, slug, allSlugs, oninsert, onsaved }: Props = $props();
+  let { root, slug, allSlugs, oninsert, onsaved, defaultTimeout, focus = null }: Props = $props();
 
   const LABELS: Record<ExerciseFile, string> = { "prompt.md": "Prompt", "starter.py": "Starter", "solution.py": "Solution", "tests.py": "Tests" };
   let exercises: string[] = $state([]);
@@ -31,7 +35,8 @@
   let content: string | null = $state(null); // null = file missing
   let loaded = $state(false);
   let error = $state("");
-  let timeoutText = $state(String(DEFAULT_TIMEOUT_SECS));
+  // svelte-ignore state_referenced_locally
+  let timeoutText = $state(String(defaultTimeout ?? DEFAULT_TIMEOUT_SECS));
   let running = $state("");
   let output: OutLine[] = $state([]);
   let editor: CodeEditor | undefined = $state();
@@ -70,13 +75,32 @@
   }
 
   // Reload the list when the chapter changes; reload the file when exercise/tab changes.
-  $effect(() => { slug; root; output = []; selected = null; void refreshList(null); });
+  $effect(() => { slug; root; output = []; selected = null; void refreshList(untrack(() => focus?.exercise) ?? null); });
+  $effect(() => { const f = focus; if (f) untrack(() => void switchTo(f.exercise)); });
   $effect(() => { selected; tab; void loadFile(); });
 
-  async function save(ex: string, f: ExerciseFile, text: string) {
-    await writeExerciseFile(root, slug, ex, f, text);
-    onsaved?.();
+  /** Writes pending edits; false when saving failed (the caller then stays where it is). */
+  export async function flush(): Promise<boolean> {
+    return editor ? editor.flush() : true;
   }
+
+  /** Switch exercise/tab only after pending edits are safely on disk. */
+  async function guarded(change: () => void | Promise<void>) {
+    if (!(await flush())) {
+      error = "Could not save your changes; fix the problem (see the editor bar) before switching.";
+      return;
+    }
+    error = "";
+    await change();
+  }
+  const setTab = (f: ExerciseFile) => guarded(() => { tab = f; });
+  const switchTo = (ex: string) => guarded(async () => { tab = "prompt.md"; await refreshList(ex); });
+
+  // Bind the target eagerly: editors save to the file they were opened for, even if selection changes later.
+  const mkSave = (r: string, s: string, ex: string, f: ExerciseFile) => async (text: string) => {
+    await writeExerciseFile(r, s, ex, f, text);
+    onsaved?.();
+  };
 
   async function createMissing() {
     if (!selected) return;
@@ -95,6 +119,7 @@
   async function newExercise() {
     error = "";
     try {
+      if (!(await flush())) { error = "Could not save your changes before creating a new exercise."; return; }
       const name = await createExercise(root, slug, exercises);
       tab = "prompt.md";
       await refreshList(name);
@@ -136,7 +161,7 @@
 <section class="exercises" aria-label="Exercises">
   <div class="ex-head">
     <strong>Exercises</strong>
-    <select bind:value={selected} disabled={!exercises.length} aria-label="Exercise">
+    <select value={selected} onchange={(e) => void switchTo(e.currentTarget.value)} disabled={!exercises.length} aria-label="Exercise">
       {#each exercises as ex}<option value={ex}>{ex}</option>{/each}
     </select>
     <button class="small" onclick={newExercise}>New exercise</button>
@@ -158,7 +183,7 @@
     <div class="ex-bar">
       <div class="seg" role="tablist">
         {#each EXERCISE_FILES as f}
-          <button role="tab" aria-selected={tab === f} class:on={tab === f} onclick={() => (tab = f)}>
+          <button role="tab" aria-selected={tab === f} class:on={tab === f} onclick={() => void setTab(f)}>
             {LABELS[f]}{present[f] === false ? (REQUIRED_FILES.includes(f) ? " !" : " (none)") : ""}
           </button>
         {/each}
@@ -181,7 +206,7 @@
           {#key `${slug}/${selected}/${tab}`}
             {@const ex = selected}
             {@const f = tab}
-            <CodeEditor bind:this={editor} initial={content} language={f.endsWith(".md") ? "markdown" : "python"} onsave={(t) => save(ex, f, t)} />
+            <CodeEditor bind:this={editor} initial={content} language={f.endsWith(".md") ? "markdown" : "python"} onsave={mkSave(root, slug, ex, f)} />
           {/key}
         {/if}
       </div>

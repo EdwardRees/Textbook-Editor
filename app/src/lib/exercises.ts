@@ -2,12 +2,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { exists, mkdir, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { loadToolPaths } from "./settings.ts";
 import {
   EXERCISE_FILES, exerciseTemplates, nextExerciseName, pythonCandidates, sortExercises,
   type ExerciseFile, type RunResult,
 } from "./exerciseModel.ts";
 
-const TOOLS_KEY = "textbook-editor:tool-paths";
 
 export const exercisesDir = (root: string, slug: string) => join(root, "chapters", slug, "exercises");
 export const exerciseDir = async (root: string, slug: string, ex: string) => join(await exercisesDir(root, slug), ex);
@@ -50,11 +50,10 @@ export async function createExercise(root: string, slug: string, existing: strin
 
 let cachedPython: string | null | undefined;
 export async function findPython(refresh = false): Promise<string | null> {
-  if (cachedPython !== undefined && !refresh && cachedPython) return cachedPython;
+  if (!refresh && cachedPython) return cachedPython;
   let home = "";
   try { home = (await homeDir()).replace(/\/$/, ""); } catch { /* ignore */ }
-  let override: string | undefined;
-  try { override = (JSON.parse(localStorage.getItem(TOOLS_KEY) ?? "{}") as { python?: string }).python; } catch { /* ignore */ }
+  const override = loadToolPaths().python;
   try {
     cachedPython = await invoke<string | null>("find_executable", { name: "python3", candidates: pythonCandidates(home, override) });
   } catch { cachedPython = null; }

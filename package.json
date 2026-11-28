@@ -14,7 +14,8 @@
     "dev": "vite --config app/vite.config.ts",
     "build:app": "npm run build:compiler && vite build --config app/vite.config.ts",
     "tauri": "tauri",
-    "build:compiler": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist-compiler/cli.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\""
+    "build:compiler": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist-compiler/cli.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "check:svelte": "npm --prefix tools/svelte-check install --no-audit --no-fund --silent && tools/svelte-check/node_modules/.bin/svelte-check --workspace app --tsconfig tsconfig.svelte.json"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

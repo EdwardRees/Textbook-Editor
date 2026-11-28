@@ -291,8 +291,10 @@ mod tests {
     fn version_first_line_stdout_or_stderr() {
         let a = script("a", "#!/bin/sh\necho 'mdbook v0.5.1'\necho more\n");
         assert_eq!(version_of(&a, 5).unwrap(), "mdbook v0.5.1");
+        let _ = std::fs::remove_file(&a);
         let b = script("b", "#!/bin/sh\necho 'Python 3.12.1' >&2\n");
         assert_eq!(version_of(&b, 5).unwrap(), "Python 3.12.1");
+        let _ = std::fs::remove_file(&b);
         assert!(version_of("/nonexistent/tool", 5).is_err());
     }
 
@@ -300,5 +302,6 @@ mod tests {
     fn version_times_out() {
         let c = script("c", "#!/bin/sh\nsleep 5\n");
         assert_eq!(version_of(&c, 1).unwrap_err(), "timed out");
+        let _ = std::fs::remove_file(&c);
     }
 }

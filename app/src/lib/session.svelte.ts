@@ -40,7 +40,7 @@ export class ViewerSession {
   private chain: Promise<unknown> = Promise.resolve();
   private idleTimers: Partial<Record<Edition, ReturnType<typeof setTimeout>>> = {};
   private scheduler = new RebuildScheduler(() => this.regenerate(), 400);
-  private validator = new RebuildScheduler(() => this.validate(), 700);
+  private validator = new RebuildScheduler(async () => { await this.validate(); }, 700);
   private gen = 0; // bumped on project switch so stale async work gives up
 
   async init() {
@@ -68,12 +68,16 @@ export class ViewerSession {
   }
 
   // ---- helpers -----------------------------------------------------------------------------
+  private sawLeak = false;
   private addLog(text: string, level?: LogLine["level"]) {
     if (!text.trim()) return;
+    if (/: contains (solution code from|marker ")/.test(text)) this.sawLeak = true;
     this.log.push({ text, level: level ?? lineLevel(text) });
     if (this.log.length > MAX_LOG) this.log.splice(0, this.log.length - MAX_LOG);
   }
   clearLog() { this.log = []; }
+  /** Catch-all for fire-and-forget calls from the UI so a failure shows in the log instead of an unhandled rejection. */
+  fail = (e: unknown) => this.addLog(`Unexpected error: ${e}`, "error");
   private apply(e: Edition, ev: StatusEvent) { this.status[e] = reduceStatus(this.status[e], ev); }
   private saveSettings() {
     if (this.root) writeObject(defaultKV(), projectKey(this.root), serializeProjectSettings($state.snapshot(this.settings)));
@@ -99,7 +103,7 @@ export class ViewerSession {
   /** After the user changed tool paths in Settings: detect again and start whatever was waiting for tools. */
   async redetect() {
     await this.detectTools();
-    if (this.root) { void this.requestValidationNow(); await this.reconcileNow(); }
+    if (this.root) { this.requestValidationNow().catch(this.fail); await this.reconcileNow(); }
   }
 
   // ---- project lifecycle -------------------------------------------------------------------
@@ -115,7 +119,7 @@ export class ViewerSession {
     this.validated = false;
     await this.detectTools();
     if (this.gen !== gen) return;
-    void this.requestValidationNow();
+    this.requestValidationNow().catch(this.fail);
     await this.reconcileNow();
   }
 
@@ -217,11 +221,12 @@ export class ViewerSession {
       }
       // A clean build wipes build/<edition>, which would break a running `mdbook serve`'s watch dir.
       await this.stopServers(wasRunning);
+      this.sawLeak = false;
       this.addLog("--- Build started ---");
       const code = await this.enqueue(() => this.compile(["build", root, "--mdbook", this.paths.mdbook!]));
       this.addLog(code === 0 ? "--- Build finished OK ---" : "--- Build finished with errors ---", code === 0 ? "info" : "error");
       // A failed build may or may not be a leak failure; do not keep showing a stale "No leaks".
-      this.leakResult = code === 0 ? "clean" : "";
+      this.leakResult = code === 0 ? "clean" : this.sawLeak ? "leaks" : "";
     } finally {
       this.busy = "";
     }
@@ -233,6 +238,7 @@ export class ViewerSession {
     this.busy = "leak";
     try {
       this.addLog("--- Checking student build for leaks ---");
+      this.sawLeak = false;
       const code = await this.enqueue(() => this.compile(["check", this.root!]));
       this.leakResult = code === 0 ? "clean" : "leaks";
     } finally {
@@ -295,9 +301,9 @@ export class ViewerSession {
     });
   }
 
-  setMode(m: ViewerMode) { this.settings.viewerMode = m; this.saveSettings(); void this.reconcileNow(); }
-  setEdition(e: Edition) { this.settings.activeEdition = e; this.saveSettings(); void this.reconcileNow(); }
-  setKeepWarm(v: boolean) { this.settings.keepWarm = v; this.saveSettings(); void this.reconcileNow(); }
+  setMode(m: ViewerMode) { this.settings.viewerMode = m; this.saveSettings(); this.reconcileNow().catch(this.fail); }
+  setEdition(e: Edition) { this.settings.activeEdition = e; this.saveSettings(); this.reconcileNow().catch(this.fail); }
+  setKeepWarm(v: boolean) { this.settings.keepWarm = v; this.saveSettings(); this.reconcileNow().catch(this.fail); }
   setPreviewOnSave(v: boolean) { this.settings.previewOnSave = v; this.saveSettings(); }
   setFullWidth(v: boolean) { this.settings.fullWidthViewer = v; this.saveSettings(); }
   /** Editions currently shown in panes. */
