@@ -5,6 +5,7 @@ import { isValidSectionName, loadChapter, loadConfig, loadSection, stripTextbook
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
 import { fixReadmeLinks } from "./links.ts";
+import { renderSummary, sectionKey } from "../../app/src/lib/bookModel.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
 
 export interface BuildOptions {
@@ -132,11 +133,11 @@ export function validate(root: string): Issue[] {
 
   for (const slug of [...seenSlugs]) {
     const ch = loadChapter(root, slug);
-    if (!ch) {
+    const sections = cfg.sections[slug] ?? [];
+    if (!ch && !cfg.drafts[slug]) {
       issues.push({ level: "error", file: `chapters/${slug}`, message: `chapter "${slug}" listed in book.toml has no chapters/${slug}/chapter.md` });
       continue;
     }
-    const sections = cfg.sections[slug] ?? [];
     if (CODE_DIRS.includes(slug)) {
       issues.push({ level: "error", file: `chapters/${slug}`, message: `chapter name "${slug}" is reserved (it would collide with the ${slug}/ folder in the build); rename the folder` });
     }
@@ -164,7 +165,7 @@ export function validate(root: string): Issue[] {
         }
       }
     };
-    checkPage(`chapters/${slug}/chapter.md`, ch.source, outRelPath(slug, null));
+    if (ch) checkPage(`chapters/${slug}/chapter.md`, ch.source, outRelPath(slug, null)); // else: an outline-only draft
 
     // sections: chapters/<slug>/<name>.md, listed in order under [textbook.sections]
     const seenSections = new Set<string>();
@@ -180,6 +181,7 @@ export function validate(root: string): Issue[] {
       }
       seenSections.add(name);
       const sec = loadSection(root, slug, name);
+      if (!sec && cfg.drafts[sectionKey(slug, name)]) continue; // outline-only draft
       if (!sec) {
         issues.push({ level: "error", file: rel, message: `section "${name}" listed for chapter "${slug}" has no ${rel}` });
         continue;
@@ -187,7 +189,7 @@ export function validate(root: string): Issue[] {
       checkPage(rel, sec.source, outRelPath(slug, name));
     }
     try {
-      for (const f of fs.readdirSync(ch.dir, { withFileTypes: true })) {
+      for (const f of fs.readdirSync(path.join(chaptersDir, slug), { withFileTypes: true })) {
         if (!f.isFile() || !/\.md$/i.test(f.name) || f.name === "chapter.md") continue;
         const name = f.name.replace(/\.md$/i, "");
         if (!seenSections.has(name)) {
@@ -195,7 +197,7 @@ export function validate(root: string): Issue[] {
         }
       }
     } catch { /* unreadable chapter folder: reported elsewhere */ }
-    const exDir = path.join(ch.dir, "exercises");
+    const exDir = path.join(chaptersDir, slug, "exercises");
     if (fs.existsSync(exDir)) {
       for (const d of fs.readdirSync(exDir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
         const rel = `chapters/${slug}/exercises/${d.name}`;
@@ -247,40 +249,53 @@ export function build(opts: BuildOptions): BuildResult {
 
     const generated = new Set<string>(["SUMMARY.md"]); // top-level names in src/ that belong to the build (one folder per chapter)
     const built = new Set<string>(); // chapters already written (a chapter listed twice is only built once)
-    const summary: string[] = ["# Summary", ""];
+    const titleOf = new Map<string, string>(); // chapter slug or "<slug>/<section>" -> title
+    const draftKeys = new Set<string>(); // listed entries that have no file yet (outline-only)
     const render = (source: string, file: string) => {
       const res = processChapter(source, edition, (r) => loadExercise(root, r), file);
       return { ...res, text: fixReadmeLinks(res.text) };
     };
     for (const part of cfg.parts) {
-      if (part.title) summary.push(`# ${part.title}`, "");
       for (const slug of part.chapters) {
         if (built.has(slug)) continue; // listed twice (validate reports it)
         built.add(slug);
-        const ch = loadChapter(root, slug)!;
+        const ch = loadChapter(root, slug);
         const sections = cfg.sections[slug] ?? [];
-        const res = render(ch.source, `chapters/${slug}/chapter.md`);
-        issues.push(...res.issues);
         const dir = path.join(src, slug);
-        fs.mkdirSync(dir, { recursive: true });
-        const files = new Set<string>(["README.md"]);
-        writeIfChanged(path.join(dir, "README.md"), res.text);
-        summary.push(`- [${ch.title}](${slug}/README.md)`);
+        const files = new Set<string>();
+        if (ch) {
+          fs.mkdirSync(dir, { recursive: true });
+          const res = render(ch.source, `chapters/${slug}/chapter.md`);
+          issues.push(...res.issues);
+          writeIfChanged(path.join(dir, "README.md"), res.text);
+          files.add("README.md");
+          titleOf.set(slug, ch.title);
+        } else {
+          draftKeys.add(slug);
+          titleOf.set(slug, cfg.drafts[slug] ?? slug);
+        }
         for (const name of sections) {
           if (files.has(`${name}.md`)) continue;
-          const sec = loadSection(root, slug, name)!;
+          const key = sectionKey(slug, name);
+          const sec = loadSection(root, slug, name);
+          if (!sec) {
+            draftKeys.add(key); // validate guarantees a draft entry exists for a missing file
+            titleOf.set(key, cfg.drafts[key] ?? name);
+            continue;
+          }
+          fs.mkdirSync(dir, { recursive: true });
           const sres = render(sec.source, `chapters/${slug}/${name}.md`);
           issues.push(...sres.issues);
           writeIfChanged(path.join(dir, `${name}.md`), sres.text);
           files.add(`${name}.md`);
-          summary.push(`  - [${sec.title}](${slug}/${name}.md)`);
+          titleOf.set(key, sec.title);
         }
         generated.add(slug);
-        for (const e of fs.readdirSync(dir)) if (!files.has(e)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
+        if (fs.existsSync(dir)) for (const e of fs.readdirSync(dir)) if (!files.has(e)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
       }
-      summary.push("");
     }
-    writeIfChanged(path.join(src, "SUMMARY.md"), summary.join("\n"));
+    const summary = renderSummary(cfg.parts, cfg.sections, { title: (k) => titleOf.get(k) ?? k, isDraft: (k) => draftKeys.has(k) });
+    writeIfChanged(path.join(src, "SUMMARY.md"), summary);
     if (!clean) {
       // Remove stale generated files (renamed/removed chapters, anything else that is not ours).
       for (const e of fs.readdirSync(src, { withFileTypes: true })) {

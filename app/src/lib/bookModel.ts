@@ -46,6 +46,24 @@ export function parseSections(text: string): Sections {
   return out;
 }
 
+/**
+ * Outline-only entries ("drafts", mdBook's `[Title]()`): chapters and sections that are planned but have no file yet.
+ * Keyed by the chapter slug (`"boolean-algebra"`) or `"<slug>/<section>"`; the value is the title shown in the outline.
+ * An entry only counts as a draft while its file does not exist, so a stale entry is harmless.
+ */
+export type Drafts = Record<string, string>;
+
+export function parseDrafts(text: string): Drafts {
+  const raw = textbookOf(parseDoc(text)).drafts;
+  const out: Drafts = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && v.trim()) out[k] = v;
+  }
+  return out;
+}
+
+export const sectionKey = (slug: string, name: string) => `${slug}/${name}`;
+
 /** The book title is mdBook's own `[book] title`. */
 export function parseTitle(text: string): string {
   const book = parseDoc(text).book;
@@ -83,8 +101,9 @@ function replaceTextbook(originalText: string, textbook: Table): string {
  * Write `parts` back into the original book.toml text, preserving everything outside the `[textbook]` tables.
  * A flat `chapters = [...]` stays flat as long as it is a single untitled part.
  * `sections` replaces `[textbook.sections]` when given (empty lists are dropped); when omitted the table is kept as is.
+ * `drafts` does the same for `[textbook.drafts]`.
  */
-export function serializeParts(originalText: string, parts: Part[], sections?: Sections): string {
+export function serializeParts(originalText: string, parts: Part[], sections?: Sections, drafts?: Drafts): string {
   const tb = { ...textbookOf(parseDoc(originalText)) };
   const hadParts = Array.isArray(tb.parts);
   delete tb.parts;
@@ -98,6 +117,11 @@ export function serializeParts(originalText: string, parts: Part[], sections?: S
     const kept = Object.fromEntries(Object.entries(sections).filter(([, list]) => list.length).map(([k, list]) => [k, [...list]]));
     if (Object.keys(kept).length) tb.sections = kept;
     else delete tb.sections;
+  }
+  if (drafts) {
+    const kept = Object.fromEntries(Object.entries(drafts).filter(([, t]) => t.trim()));
+    if (Object.keys(kept).length) tb.drafts = kept;
+    else delete tb.drafts;
   }
   return replaceTextbook(originalText, tb);
 }
@@ -219,4 +243,29 @@ export function moveSection(sections: Sections, slug: string, index: number, del
   const next = [...list];
   [next[index], next[to]] = [next[to], next[index]];
   return { ...sections, [slug]: next };
+}
+
+// ---- SUMMARY.md ------------------------------------------------------------------------------------
+/**
+ * The mdBook SUMMARY.md for a book: parts as `# Title`, chapters as top-level items (`<slug>/README.md`), sections
+ * nested under their chapter (`<slug>/<name>.md`), and drafts as `[Title]()`. This is exactly what the build writes
+ * into build/<edition>/src/, and what the app's Outline view shows.
+ */
+export function renderSummary(
+  parts: Part[],
+  sections: Sections,
+  opts: { title: (key: string) => string; isDraft: (key: string) => boolean },
+): string {
+  const out: string[] = ["# Summary", ""];
+  const item = (indent: string, key: string, href: string) =>
+    `${indent}- [${opts.title(key)}](${opts.isDraft(key) ? "" : href})`;
+  for (const part of parts) {
+    if (part.title) out.push(`# ${part.title}`, "");
+    for (const slug of part.chapters) {
+      out.push(item("", slug, `${slug}/README.md`));
+      for (const name of sections[slug] ?? []) out.push(item("  ", sectionKey(slug, name), `${slug}/${name}.md`));
+    }
+    out.push("");
+  }
+  return out.join("\n");
 }

@@ -160,3 +160,38 @@ test("a chapter named like a code folder is rejected", () => {
   fs.writeFileSync(path.join(root, "book.toml"), '[book]\ntitle = "T"\n[textbook]\nchapters = ["code"]\n');
   assert.ok(validate(root).some((i) => i.level === "error" && /reserved/.test(i.message)));
 });
+
+test("drafts: outline-only chapters and sections validate, build as [Title](), and become real pages once written", () => {
+  const root = tmpProject();
+  const toml = fs.readFileSync(path.join(root, "book.toml"), "utf8");
+  fs.writeFileSync(
+    path.join(root, "book.toml"),
+    toml.replace(/\n*$/, "\n") + '\n[textbook.drafts]\nboolean-algebra = "Boolean Algebra"\n"ch01-intro/loops" = "Loops"\n',
+  );
+  // list them: a draft chapter at the end of the first part, a draft section under ch01-intro
+  const cfgText = fs.readFileSync(path.join(root, "book.toml"), "utf8");
+  fs.writeFileSync(path.join(root, "book.toml"), cfgText.replace(/chapters = \[/, 'chapters = ["boolean-algebra", ').replace(/^ch01-intro = \[/m, 'ch01-intro = ["loops", '));
+  assert.deepEqual(validate(root).filter((i) => i.level === "error"), [], "listed drafts are not missing files");
+  const r = build({ root, mdbook: true });
+  assert.ok(r.ok, JSON.stringify(r.issues));
+  for (const ed of ["student", "instructor"]) {
+    const sum = fs.readFileSync(path.join(root, "build", ed, "src/SUMMARY.md"), "utf8");
+    assert.match(sum, /^- \[Boolean Algebra\]\(\)$/m);
+    assert.match(sum, /^ {2}- \[Loops\]\(\)$/m);
+    assert.ok(!fs.existsSync(path.join(root, "build", ed, "src/boolean-algebra/README.md")));
+    assert.ok(!fs.existsSync(path.join(root, "build", ed, "src/ch01-intro/loops.md")));
+  }
+  // a listed chapter with neither a file nor a draft entry is still an error
+  fs.writeFileSync(path.join(root, "book.toml"), fs.readFileSync(path.join(root, "book.toml"), "utf8").replace('boolean-algebra = "Boolean Algebra"\n', ""));
+  assert.ok(validate(root).some((i) => i.level === "error" && /boolean-algebra/.test(i.message)));
+  // writing the file turns the draft into a normal page, even with the stale draft entry still in book.toml
+  fs.writeFileSync(path.join(root, "book.toml"), fs.readFileSync(path.join(root, "book.toml"), "utf8").replace('[textbook.drafts]\n', '[textbook.drafts]\nboolean-algebra = "Boolean Algebra"\n'));
+  fs.mkdirSync(path.join(root, "chapters/boolean-algebra"), { recursive: true });
+  fs.writeFileSync(path.join(root, "chapters/boolean-algebra/chapter.md"), "# Boolean Algebra\n\nAND, OR, NOT.\n");
+  fs.writeFileSync(path.join(root, "chapters/ch01-intro/loops.md"), "# Loops\n\nRepeat.\n");
+  const r2 = build({ root, mdbook: false });
+  assert.ok(r2.ok, JSON.stringify(r2.issues));
+  const sum2 = fs.readFileSync(path.join(root, "build/student/src/SUMMARY.md"), "utf8");
+  assert.match(sum2, /\[Boolean Algebra\]\(boolean-algebra\/README\.md\)/);
+  assert.match(sum2, /\[Loops\]\(ch01-intro\/loops\.md\)/);
+});

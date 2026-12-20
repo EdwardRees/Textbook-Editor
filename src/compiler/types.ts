@@ -12,6 +12,8 @@ export interface BookConfig {
   leakMarkers: string[];
   /** chapter slug -> ordered section names (files chapters/<slug>/<name>.md) */
   sections: Record<string, string[]>;
+  /** outline-only entries (`[Title]()` in SUMMARY.md): chapter slug or "<slug>/<section>" -> title. Only count while the file is missing. */
+  drafts: Record<string, string>;
 }
 
 export interface Exercise {

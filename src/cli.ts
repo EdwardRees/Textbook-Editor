@@ -42,9 +42,9 @@ if (cmd === "import") {
   try {
     if (!needsImport(root, { replace: flags.replace })) throw new Error("Nothing to import: there is no src/SUMMARY.md, or chapters are already set up in this project.");
     const plan = flags.dryRun ? planImport(root, { replace: flags.replace }) : applyImport(root, { replace: flags.replace });
-    if (flags.json) console.log(JSON.stringify({ ok: true, dryRun: flags.dryRun, chapters: plan.parts.reduce((n, p) => n + p.chapters.length, 0), sections: Object.values(plan.sections).reduce((n, l) => n + l.length, 0), parts: plan.parts, warnings: plan.warnings }));
+    if (flags.json) console.log(JSON.stringify({ ok: true, dryRun: flags.dryRun, chapters: plan.parts.reduce((n, p) => n + p.chapters.length, 0), sections: Object.values(plan.sections).reduce((n, l) => n + l.length, 0), drafts: Object.keys(plan.drafts).length, parts: plan.parts, warnings: plan.warnings }));
     else {
-      console.log(`${flags.dryRun ? "Would import" : "Imported"} ${plan.parts.reduce((n, p) => n + p.chapters.length, 0)} chapter(s) with ${Object.values(plan.sections).reduce((n, l) => n + l.length, 0)} section(s) in ${plan.parts.length} part(s).`);
+      console.log(`${flags.dryRun ? "Would import" : "Imported"} ${plan.parts.reduce((n, p) => n + p.chapters.length, 0)} chapter(s) with ${Object.values(plan.sections).reduce((n, l) => n + l.length, 0)} section(s) in ${plan.parts.length} part(s)${Object.keys(plan.drafts).length ? `, ${Object.keys(plan.drafts).length} of them outline-only drafts` : ""}.`);
       for (const w of plan.warnings) console.error(`WARNING: ${w}`);
     }
     process.exit(0);

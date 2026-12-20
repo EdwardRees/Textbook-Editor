@@ -7,6 +7,7 @@
   import CodePanel from "./CodePanel.svelte";
   import BookViewer from "./BookViewer.svelte";
   import BuildLog from "./BuildLog.svelte";
+  import OutlinePanel from "./OutlinePanel.svelte";
   import ValidationPanel from "./ValidationPanel.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
   import { countIssues, type JumpTarget } from "./lib/validation.ts";
@@ -19,12 +20,12 @@
   import { markerInsertion } from "./lib/exerciseModel.ts";
   import { ViewerSession } from "./lib/session.svelte.ts";
   import {
-    parseParts, parseSections, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, addSection, moveSection,
-    allSlugs, slugify, uniqueSlug, extractTitle, type Part, type Sections,
+    parseParts, parseSections, parseDrafts, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, addSection, moveSection,
+    allSlugs, slugify, uniqueSlug, extractTitle, renderSummary, sectionKey, newSectionName, type Part, type Sections, type Drafts,
   } from "./lib/bookModel.ts";
   import {
     pickProjectFolder, checkAccess, getLastProject, setLastProject, readBook, writeBook, readChapter, writeChapter,
-    createChapter, chapterTitle, readSection, writeSection, createSection, sectionTitle,
+    createChapter, chapterTitle, readSection, writeSection, createSection, sectionTitle, startPage, liveDrafts,
   } from "./lib/project.ts";
 
   let root: string | null = $state(null);
@@ -33,6 +34,9 @@
   let parts: Part[] = $state([]);
   let titles: Record<string, string> = $state({});
   let sections: Sections = $state({});
+  /** outline-only entries (no file yet), keyed by chapter slug or "<slug>/<section>" */
+  let drafts: Drafts = $state({});
+  let showOutline = $state(false);
   let selected: string | null = $state(null);
   /** a section of the selected chapter (chapters/<selected>/<name>.md); null = the chapter text itself */
   let selectedSection: string | null = $state(null);
@@ -88,6 +92,7 @@
       await checkAccess(path);
       parts = parseParts(bookText);
       sections = parseSections(bookText);
+      drafts = await liveDrafts(path, parseDrafts(bookText));
       selectedSection = null;
       bookTitle = parseTitle(bookText);
       root = path;
@@ -98,6 +103,7 @@
       showExercises = false;
       showCode = false;
       showValidation = false;
+      showOutline = false;
       focus = null;
       importOffer = null;
       session.open(path)
@@ -113,6 +119,7 @@
       content = null;
       parts = [];
       sections = {};
+      drafts = {};
       titles = {};
       session.close().catch(() => {});
       setLastProject(null);
@@ -208,7 +215,19 @@
     const r = root!;
     if (!(await flushEditors())) return;
     try {
-      const text = section ? await readSection(r, slug, section) : await readChapter(r, slug);
+      const key = section ? sectionKey(slug, section) : slug;
+      const draftTitle = drafts[key];
+      let text: string | null;
+      if (draftTitle !== undefined) {
+        // an outline-only entry: writing starts by creating its file (an existing file is never overwritten)
+        text = await startPage(r, slug, section, draftTitle);
+        if (my !== selectToken || root !== r) return;
+        const { [key]: _started, ...rest } = drafts;
+        await persist(parts, sections, rest);
+        titles[key] = extractTitle(text, section ?? slug);
+      } else {
+        text = section ? await readSection(r, slug, section) : await readChapter(r, slug);
+      }
       if (my !== selectToken || root !== r) return; // a newer click or a project switch won
       if (text == null) {
         error = `chapters/${slug}/${section ? `${section}.md` : "chapter.md"} does not exist.`;
@@ -224,18 +243,25 @@
   }
 
   /** Writes book.toml with new parts and/or sections; state changes only after the write succeeded. */
-  async function persist(nextParts: Part[], nextSections: Sections) {
-    const text = serializeParts(bookText, nextParts, nextSections);
+  async function persist(nextParts: Part[], nextSections: Sections, nextDrafts: Drafts = drafts) {
+    const text = serializeParts(bookText, nextParts, nextSections, nextDrafts);
     await writeBook(root!, text);
     bookText = text;
     parts = nextParts;
     sections = nextSections;
+    drafts = nextDrafts;
     session.requestValidation();
   }
 
-  async function newSection(slug: string, title: string) {
+  async function newSection(slug: string, title: string, outline = false) {
     error = "";
     try {
+      if (outline) {
+        // outline only: list it in book.toml with its title, create no file
+        const name = newSectionName(title, sections[slug] ?? []);
+        await persist(parts, addSection(sections, slug, name), { ...drafts, [sectionKey(slug, name)]: title });
+        return;
+      }
       if (!(await flushEditors())) return;
       const r = root!;
       const { name, text } = await createSection(r, slug, title, sections[slug] ?? []);
@@ -258,23 +284,23 @@
     }
   }
 
-  async function newChapter(title: string, partIndex: number) {
+  async function newChapter(title: string, partIndex: number, outline = false) {
     error = "";
     try {
+      const slug = uniqueSlug(slugify(title), [...allSlugs(parts), "code", "snippets"]);
+      if (outline) {
+        await persist(addChapter(parts, slug, partIndex), sections, { ...drafts, [slug]: title });
+        return;
+      }
       if (!(await flushEditors())) return;
-      const slug = uniqueSlug(slugify(title), allSlugs(parts));
       const text = await createChapter(root!, slug, title);
       const next = addChapter(parts, slug, partIndex);
-      const toml = serializeParts(bookText, next);
-      await writeBook(root!, toml);
-      bookText = toml;
-      parts = next;
+      await persist(next, sections);
       titles[slug] = extractTitle(text, slug);
       selectToken++;
       selected = slug;
       selectedSection = null;
       content = text;
-      session.requestValidation();
     } catch (e) {
       error = `Could not create chapter: ${e}`;
     }
@@ -366,6 +392,13 @@
       onclose={() => (showValidation = false)}
     />
   {/if}
+  {#if showOutline && root}
+    <OutlinePanel
+      text={renderSummary(parts, sections, { title: (k) => drafts[k] ?? titles[k] ?? k.split("/").pop() ?? k, isDraft: (k) => k in drafts })}
+      drafts={Object.keys(drafts).length}
+      onclose={() => (showOutline = false)}
+    />
+  {/if}
   {#if showSettings}
     <SettingsDialog
       {firstRun}
@@ -399,7 +432,7 @@
   {:else}
     <div class="body" class:full={session.settings.fullWidthViewer} class:wide={!session.settings.fullWidthViewer && session.settings.viewerMode === "split"}>
       <aside class="sidebar">
-        <ChapterTree {parts} {titles} {sections} {selected} {selectedSection} onselect={select} onreorder={reorder} onnew={newChapter} onnewsection={newSection} onmovesection={moveSectionBy} />
+        <ChapterTree {parts} {titles} {sections} {drafts} {selected} {selectedSection} onselect={select} onreorder={reorder} onnew={newChapter} onnewsection={newSection} onmovesection={moveSectionBy} onoutline={() => (showOutline = !showOutline)} />
       </aside>
       <main class="center">
         {#if selected && content !== null}

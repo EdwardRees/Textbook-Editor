@@ -54,13 +54,15 @@ test("planImport: slugs, sections, warnings, duplicates", () => {
   const plan = planImport(project());
   assert.deepEqual(plan.parts, [
     { chapters: ["intro"] },
-    { title: "User Guide", chapters: ["guide-install"] },
+    { title: "User Guide", chapters: ["guide-install", "draft"] },
     { title: "Reference", chapters: ["api"] },
     { chapters: ["contrib"] },
   ]);
   assert.deepEqual(plan.sections, { "guide-install": ["nested"] });
+  assert.deepEqual(plan.drafts, { draft: "Draft" });
+  assert.ok(!plan.files.some((f) => f.slug === "draft"), "a draft gets no file");
   const w = plan.warnings.join("\n");
-  assert.match(w, /Skipped 1 draft entry with no file yet \("Draft"\)/);
+  assert.match(w, /Kept 1 draft entry with no file yet as outline-only \("Draft"\)/);
   assert.match(w, /external link "Web"/);
   assert.match(w, /src\/nope\.md does not exist/);
   assert.match(w, /duplicate entry for src\/api\.md/);
@@ -79,7 +81,7 @@ test("applyImport: copies chapters and sections, keeps src and book.toml content
   assert.match(toml, /default-theme = "navy"/);
   const cfg = loadConfig(root);
   assert.equal(cfg.title, "Guide");
-  assert.deepEqual(cfg.parts.map((p) => p.chapters), [["intro"], ["guide-install"], ["api"], ["contrib"]]);
+  assert.deepEqual(cfg.parts.map((p) => p.chapters), [["intro"], ["guide-install", "draft"], ["api"], ["contrib"]]);
   assert.deepEqual(cfg.sections, { "guide-install": ["nested"] });
   assert.equal(needsImport(root), false); // second run does nothing
 });
@@ -157,13 +159,14 @@ test("import: README in a folder names the chapter; nested pages become sections
   ]);
   assert.deepEqual(plan.sections, {
     "01": ["programming_languages", "data_types", "variables", "exercises-01", "casting", "project"],
-    "02": ["conditional_operators"],
+    "02": ["conditional_operators", "boolean-algebra", "truth-tables"],
     loops: ["break"],
   });
+  assert.deepEqual(plan.drafts, { "02/boolean-algebra": "Boolean Algebra", "02/truth-tables": "Truth Tables" });
   const w = plan.warnings.join("\n");
-  assert.match(w, /1 entry nested more than one level below a chapter were flattened/);
+  assert.match(w, /2 entries nested more than one level below a chapter were flattened/);
   assert.match(w, /"Loops" has no file in SUMMARY\.md; created a title-only chapter/);
-  assert.match(w, /Skipped 2 draft entries/);
+  assert.match(w, /Kept 2 draft entries/);
   applyImport(root);
   assert.equal(fs.readFileSync(path.join(root, "chapters/loops/chapter.md"), "utf8"), "# Loops\n\n");
   assert.ok(fs.existsSync(path.join(root, "chapters/01/exercises-01.md")));
@@ -171,6 +174,9 @@ test("import: README in a folder names the chapter; nested pages become sections
   // order is the SUMMARY's, not alphabetical (data_types is listed after programming_languages, casting after variables)
   assert.deepEqual(loadConfig(root).sections["01"].slice(0, 3), ["programming_languages", "data_types", "variables"]);
   assert.equal(validate(root).filter((i) => i.level === "error").length, 0);
+  // drafts are recorded in book.toml and survive a reload; no file exists for them
+  assert.deepEqual(loadConfig(root).drafts, { "02/boolean-algebra": "Boolean Algebra", "02/truth-tables": "Truth Tables" });
+  assert.ok(!fs.existsSync(path.join(root, "chapters/02/boolean-algebra.md")));
 });
 
 test("import --replace: moves the old chapters/ aside and redoes the import", () => {

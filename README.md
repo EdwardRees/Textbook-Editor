@@ -230,6 +230,26 @@ mdBook serves `README.md` as `index.html` but would turn a link to `README.md` i
 under `chapters/` as the slug in the link. (This replaces the earlier flat layout, where a chapter was `build/<edition>/src/<slug>.md`
 and was linked as `<slug>.md`.)
 
+## Outline and drafts
+
+The **Outline** button above the chapter list shows the `SUMMARY.md` the book builds, read-only: parts, chapters, and
+sections nested under them. It is generated from `book.toml`, so you change it by reordering in the chapter list.
+
+A chapter or section can be planned before it is written. Tick **Outline only** when adding one, or import an mdBook
+`SUMMARY.md` that has `[Title]()` entries. It is listed in the tree in italics with a `+`. Clicking it creates
+`chapter.md` (or `<name>.md`) with a `# Title` heading, an existing file is never overwritten, and it is an ordinary page
+from then on. Drafts are stored in `book.toml`:
+
+```toml
+[textbook.drafts]
+boolean-algebra = "Boolean Algebra"      # a chapter, listed in parts as usual
+"02/truth-tables" = "Truth Tables"       # a section, listed under [textbook.sections]
+```
+
+An entry is only a draft while its file is missing, so a stale line is harmless. In the build, drafts are written to
+`SUMMARY.md` as `- [Title]()`, which mdBook shows greyed out in the sidebar of both editions, and no page is made. A listed
+chapter with neither a file nor a draft entry is still a validation error.
+
 ## Importing an existing mdBook project
 
 Open a folder that has a standard mdBook layout (`book.toml` plus `src/SUMMARY.md` and chapter files) and no chapters set
@@ -247,7 +267,8 @@ up yet, and the app offers **Import chapters**. The same thing from the terminal
 - Relative links in pages that moved are rewritten to the new location (links inside code fences, to web URLs, or to pages
   that are not in SUMMARY.md are left alone).
 - `src/` is not modified and existing chapter folders are never overwritten. A missing `book.toml` is created.
-- Skipped, with one summarising warning: draft entries with no file yet (`[Title]()`), external and missing links.
+- Draft entries (`[Title]()`) are kept as outline-only entries, see [Outline and drafts](#outline-and-drafts). External and
+  missing links are skipped, with one summarising warning.
 - Not handled: images or other assets in `src/`, and include paths other than `code/` ones.
 
 To redo an earlier import (for example one made before sections existed), use `textbook import <dir> --replace`: the existing

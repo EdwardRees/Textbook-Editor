@@ -7,7 +7,7 @@ const parse = (t: string): any => JSON.parse(JSON.stringify(parseToml(t)));
 import {
   setLeakMarkers,
   parseParts, parseSections, parseTitle, serializeParts, addSection, moveSection, newSectionName, isValidSectionName, moveChapter, movePart, slugify, uniqueSlug,
-  addChapter, extractTitle, newChapterMarkdown,
+  addChapter, extractTitle, newChapterMarkdown, parseDrafts, renderSummary,
 } from "../app/src/lib/bookModel.ts";
 
 const SRC = `# keep me
@@ -133,4 +133,52 @@ test("section names: slugified, de-duplicated, never reserved", () => {
   assert.equal(newSectionName("Index", []), "index-page"); // mdBook renders README.md as index, so index.md would collide
   assert.ok(isValidSectionName("data_types") && isValidSectionName("ex-01.v2"));
   assert.ok(!isValidSectionName("chapter") && !isValidSectionName("README") && !isValidSectionName("index") && !isValidSectionName("a/b") && !isValidSectionName("x.md") && !isValidSectionName(".hid"));
+});
+
+// ---- drafts (outline-only entries) and SUMMARY.md ----------------------------------------------------------
+const TOML = `[book]
+title = "T"
+
+[textbook]
+leak_markers = ["X"]
+
+[[textbook.parts]]
+title = "Part I"
+chapters = ["01", "boolean-algebra"]
+
+[textbook.sections]
+"01" = ["casting", "loops"]
+
+[textbook.drafts]
+boolean-algebra = "Boolean Algebra"
+"01/loops" = "Loops"
+`;
+
+test("drafts: parsed, written back, and cleared when empty; other tables untouched", () => {
+  assert.deepEqual(parseDrafts(TOML), { "boolean-algebra": "Boolean Algebra", "01/loops": "Loops" });
+  assert.deepEqual(parseDrafts("[book]\ntitle = 'x'\n"), {});
+  const out = serializeParts(TOML, parseParts(TOML), parseSections(TOML), { "01/loops": "Loops" });
+  assert.deepEqual(parseDrafts(out), { "01/loops": "Loops" });
+  assert.deepEqual(parseSections(out), parseSections(TOML));
+  assert.deepEqual(parseLeakMarkersOf(out), ["X"]);
+  const none = serializeParts(TOML, parseParts(TOML), parseSections(TOML), {});
+  assert.equal(parse(none).textbook.drafts, undefined);
+  // omitted = kept as is (reordering chapters must not drop the outline)
+  assert.deepEqual(parseDrafts(serializeParts(TOML, parseParts(TOML))), parseDrafts(TOML));
+});
+
+function parseLeakMarkersOf(text: string): string[] {
+  return parse(text).textbook.leak_markers;
+}
+
+test("renderSummary: parts, nested sections, drafts as [Title]()", () => {
+  const titles: Record<string, string> = { "01": "Variables", "01/casting": "Casting", "01/loops": "Loops", "boolean-algebra": "Boolean Algebra" };
+  const text = renderSummary(parseParts(TOML), parseSections(TOML), {
+    title: (k) => titles[k] ?? k,
+    isDraft: (k) => k in parseDrafts(TOML),
+  });
+  assert.equal(
+    text,
+    "# Summary\n\n# Part I\n\n- [Variables](01/README.md)\n  - [Casting](01/casting.md)\n  - [Loops]()\n- [Boolean Algebra]()\n",
+  );
 });

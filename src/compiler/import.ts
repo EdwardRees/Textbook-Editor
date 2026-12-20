@@ -7,8 +7,9 @@
 import fs from "node:fs";
 import path from "node:path";
 // One implementation of book.toml editing and slug rules, shared with the desktop app.
-import { serializeParts, slugify, uniqueSlug, type Part } from "../../app/src/lib/bookModel.ts";
+import { sectionKey, serializeParts, slugify, uniqueSlug, type Part } from "../../app/src/lib/bookModel.ts";
 import { RESERVED_SECTION_NAMES, loadConfig } from "./config.ts";
+import { CODE_DIRS } from "./build.ts";
 import { isExternalTarget, mapLinkTargets } from "./links.ts";
 
 export interface SummaryEntry {
@@ -76,6 +77,8 @@ export interface ImportPlan {
   /** chapter slug -> section names, in SUMMARY order */
   sections: Record<string, string[]>;
   files: ImportFile[];
+  /** outline-only entries (SUMMARY `[Title]()`): chapter slug or "<slug>/<section>" -> title; no file is written for them */
+  drafts: Record<string, string>;
   warnings: string[];
 }
 
@@ -151,11 +154,12 @@ export function planImport(root: string, opts: ImportOptions = {}): ImportPlan {
   const chaptersDir = path.join(root, "chapters");
   const taken = new Set<string>(!opts.replace && fs.existsSync(chaptersDir) ? fs.readdirSync(chaptersDir) : []);
   const seen = new Set<string>();
-  const drafts: string[] = [];
+  const drafts: Record<string, string> = {};
+  for (const reserved of CODE_DIRS) taken.add(reserved); // a chapter folder can't be called code/ or snippets/
 
   /** Resolves a SUMMARY link to an existing source file, or null (with a warning unless it is a draft). */
   const resolve = (e: SummaryEntry): string | null => {
-    if (!e.href) { drafts.push(e.title); return null; }
+    if (!e.href) return null;
     if (isExternal(e.href)) { warnings.push(`Skipped external link "${e.title}" (${e.href}).`); return null; }
     const abs = resolveHref(srcDir, e.href);
     if (!abs) { warnings.push(`Skipped "${e.title}": ${e.href} is not a Markdown file inside src/.`); return null; }
@@ -179,35 +183,47 @@ export function planImport(root: string, opts: ImportOptions = {}): ImportPlan {
   let flattened = 0;
   for (const ch of chapters) {
     ch.abs = ch.entry.href ? resolve(ch.entry) : null;
-    // resolve children first so a draft chapter is only kept (as a stub) when it has real content below it
-    const kids = ch.children.map((c) => ({ c, abs: resolve(c) })).filter((k): k is { c: SummaryEntry; abs: string } => !!k.abs);
-    if (!ch.abs && !kids.length) {
-      if (!ch.entry.href) drafts.push(ch.entry.title);
-      continue;
-    }
+    // resolve children first so a file-less chapter is only kept as a stub file when it has real content below it
+    const kids = ch.children
+      .map((c) => ({ c, abs: c.href ? resolve(c) : null }))
+      .filter((k): k is { c: SummaryEntry; abs: string | null } => !!k.abs || !k.c.href);
+    const realKids = kids.filter((k): k is { c: SummaryEntry; abs: string } => !!k.abs);
+    if (!ch.abs && ch.entry.href) continue; // a broken link: already reported
     const slug = uniqueSlug(ch.abs ? chapterSlugFor(srcDir, ch.abs) : slugify(ch.entry.title), taken);
     taken.add(slug);
-    files.push({ slug, title: ch.entry.title, from: ch.abs ? path.relative(root, ch.abs) : undefined });
     parts[ch.entry.partIndex].chapters.push(slug);
-    if (!ch.abs) warnings.push(`"${ch.entry.title}" has no file in SUMMARY.md; created a title-only chapter for its sections.`);
-    const chapterDir = path.dirname(ch.abs ?? kids[0].abs); // a title-only chapter uses its first page's folder
+    const draftChapter = !ch.abs && !realKids.length; // [Title]() with nothing real below it: an outline-only chapter
+    if (draftChapter) drafts[slug] = ch.entry.title;
+    else files.push({ slug, title: ch.entry.title, from: ch.abs ? path.relative(root, ch.abs) : undefined });
+    if (!ch.abs && realKids.length) warnings.push(`"${ch.entry.title}" has no file in SUMMARY.md; created a title-only chapter for its sections.`);
+    const chapterDir = ch.abs || realKids.length ? path.dirname(ch.abs ?? realKids[0].abs) : srcDir; // a title-only chapter uses its first page's folder
     const used = new Set<string>(RESERVED_SECTION_NAMES);
-    for (const { c, abs } of kids) {
-      let name = sectionNameFor(srcDir, chapterDir, abs);
-      if (RESERVED_SECTION_NAMES.includes(name.toLowerCase())) name += "-page";
-      name = uniqueSlug(name, used);
+    const free = (base: string) => {
+      if (RESERVED_SECTION_NAMES.includes(base.toLowerCase())) base += "-page";
+      const name = uniqueSlug(base, used);
       used.add(name);
+      return name;
+    };
+    for (const { c, abs } of kids) {
       if (c.depth > 1) flattened++;
+      if (!abs) {
+        const name = free(slugify(c.title));
+        drafts[sectionKey(slug, name)] = c.title;
+        (sections[slug] ??= []).push(name);
+        continue;
+      }
+      const name = free(sectionNameFor(srcDir, chapterDir, abs));
       files.push({ slug, section: name, title: c.title, from: path.relative(root, abs) });
       (sections[slug] ??= []).push(name);
     }
   }
   if (flattened) warnings.push(`${flattened} entr${flattened === 1 ? "y" : "ies"} nested more than one level below a chapter were flattened into that chapter's section list.`);
-  if (drafts.length) {
-    const shown = drafts.slice(0, 5).map((d) => `"${d}"`).join(", ");
-    warnings.push(`Skipped ${drafts.length} draft entr${drafts.length === 1 ? "y" : "ies"} with no file yet (${shown}${drafts.length > 5 ? ", ..." : ""}).`);
+  const draftCount = Object.keys(drafts).length;
+  if (draftCount) {
+    const shown = Object.values(drafts).slice(0, 5).map((d) => `"${d}"`).join(", ");
+    warnings.push(`Kept ${draftCount} draft entr${draftCount === 1 ? "y" : "ies"} with no file yet as outline-only (${shown}${draftCount > 5 ? ", ..." : ""}); click one in the editor to start writing it.`);
   }
-  return { parts: parts.filter((p) => p.chapters.length), sections, files, warnings };
+  return { parts: parts.filter((p) => p.chapters.length), sections, files, drafts, warnings };
 }
 
 /**
@@ -236,7 +252,7 @@ export function rewriteLinks(text: string, oldAbs: string, newRel: string, newRe
 /** Copies the chapters and updates book.toml's [textbook] table. Returns the plan that was applied. */
 export function applyImport(root: string, opts: ImportOptions = {}): ImportPlan {
   const plan = planImport(root, opts);
-  if (!plan.files.some((f) => !f.section)) throw new Error("No chapters found in src/SUMMARY.md.");
+  if (!plan.parts.some((p) => p.chapters.length)) throw new Error("No chapters found in src/SUMMARY.md.");
   const chaptersDir = path.join(root, "chapters");
   if (opts.replace && fs.existsSync(chaptersDir)) {
     const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
@@ -257,6 +273,6 @@ export function applyImport(root: string, opts: ImportOptions = {}): ImportPlan 
   }
   const tomlPath = path.join(root, "book.toml");
   const original = fs.existsSync(tomlPath) ? fs.readFileSync(tomlPath, "utf8") : `[book]\ntitle = ${JSON.stringify(path.basename(root))}\n`;
-  fs.writeFileSync(tomlPath, serializeParts(original, plan.parts, plan.sections));
+  fs.writeFileSync(tomlPath, serializeParts(original, plan.parts, plan.sections, plan.drafts));
   return plan;
 }

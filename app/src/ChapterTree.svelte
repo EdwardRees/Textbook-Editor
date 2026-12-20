@@ -1,30 +1,35 @@
 <script lang="ts">
-  import { moveChapter, movePart, type Part, type Sections } from "./lib/bookModel.ts";
+  import { moveChapter, movePart, sectionKey, type Drafts, type Part, type Sections } from "./lib/bookModel.ts";
 
   interface Props {
     parts: Part[];
     titles: Record<string, string>;
     /** chapter slug -> section names, in order */
     sections: Sections;
+    /** outline-only entries (no file yet): chapter slug or "<slug>/<name>" -> title */
+    drafts: Drafts;
     selected: string | null;
     selectedSection: string | null;
     onselect: (slug: string, section?: string | null) => void;
     onreorder: (parts: Part[]) => void;
-    onnew: (title: string, partIndex: number) => void;
-    onnewsection: (slug: string, title: string) => void;
+    onnew: (title: string, partIndex: number, outline: boolean) => void;
+    onnewsection: (slug: string, title: string, outline: boolean) => void;
+    onoutline: () => void;
     onmovesection: (slug: string, index: number, delta: -1 | 1) => void;
   }
-  let { parts, titles, sections, selected, selectedSection, onselect, onreorder, onnew, onnewsection, onmovesection }: Props = $props();
+  let { parts, titles, sections, drafts, selected, selectedSection, onselect, onreorder, onnew, onnewsection, onmovesection, onoutline }: Props = $props();
 
   // section titles are cached under "<slug>/<name>"
-  const sectionTitle = (slug: string, name: string) => titles[`${slug}/${name}`] ?? name;
+  const chapterLabel = (slug: string) => drafts[slug] ?? titles[slug] ?? slug;
+  const sectionLabel = (slug: string, name: string) => drafts[sectionKey(slug, name)] ?? titles[sectionKey(slug, name)] ?? name;
   let addingSection: string | null = $state(null);
   let sectionTitleText = $state("");
+  let sectionOutline = $state(false);
   function submitSection(e: Event, slug: string) {
     e.preventDefault();
     const t = sectionTitleText.trim();
     if (!t) return;
-    onnewsection(slug, t);
+    onnewsection(slug, t, sectionOutline);
     sectionTitleText = "";
     addingSection = null;
   }
@@ -37,6 +42,7 @@
   let adding = $state(false);
   let newTitle = $state("");
   let newPart = $state(0);
+  let newOutline = $state(false);
 
   const after = (e: DragEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -93,7 +99,7 @@
     e.preventDefault();
     const t = newTitle.trim();
     if (!t) return;
-    onnew(t, newPart);
+    onnew(t, newPart, newOutline);
     newTitle = "";
     adding = false;
   }
@@ -102,7 +108,10 @@
 <nav class="tree" aria-label="Chapters">
   <div class="tree-head">
     <span>Chapters</span>
-    <button class="small" onclick={() => { adding = !adding; newPart = Math.max(0, parts.length - 1); }}>+ New chapter</button>
+    <span class="head-actions">
+      <button class="small" onclick={onoutline} title="Show the SUMMARY.md this book builds">Outline</button>
+      <button class="small" onclick={() => { adding = !adding; newPart = Math.max(0, parts.length - 1); }}>+ New chapter</button>
+    </span>
   </div>
 
   {#if adding}
@@ -114,7 +123,8 @@
           {#each parts as p, i}<option value={i}>{p.title ?? `Part ${i + 1}`}</option>{/each}
         </select>
       {/if}
-      <button type="submit" disabled={!newTitle.trim()}>Create</button>
+      <label class="outline-opt" title="Add it to the outline now and write it later (mdBook's [Title]())"><input type="checkbox" bind:checked={newOutline} /> Outline only</label>
+      <button type="submit" disabled={!newTitle.trim()}>{newOutline ? "Add to outline" : "Create"}</button>
     </form>
   {/if}
 
@@ -152,13 +162,13 @@
               ondragstart={(e) => startChapter(e, pi, ci)}
               ondragend={end}
             >
-              <button class="chapter" onclick={() => onselect(slug, null)} title={slug}>{titles[slug] ?? slug}</button>
+              <button class="chapter" class:draft={slug in drafts} onclick={() => onselect(slug, null)} title={slug in drafts ? "Outline only: click to start writing" : slug}>{chapterLabel(slug)}</button>
             </div>
             {#if sections[slug]?.length || slug === selected}
-              <ul class="sections" aria-label="Sections of {titles[slug] ?? slug}">
+              <ul class="sections" aria-label="Sections of {chapterLabel(slug)}">
                 {#each sections[slug] ?? [] as name, si (name)}
                   <li class:sel={slug === selected && name === selectedSection}>
-                    <button class="section" onclick={() => onselect(slug, name)} title="{name}.md">{sectionTitle(slug, name)}</button>
+                    <button class="section" class:draft={sectionKey(slug, name) in drafts} onclick={() => onselect(slug, name)} title={sectionKey(slug, name) in drafts ? "Outline only: click to start writing" : `${name}.md`}>{sectionLabel(slug, name)}</button>
                     <span class="mv">
                       <button class="small" aria-label="Move section up" disabled={si === 0} onclick={() => onmovesection(slug, si, -1)}>&#9650;</button>
                       <button class="small" aria-label="Move section down" disabled={si === (sections[slug]?.length ?? 0) - 1} onclick={() => onmovesection(slug, si, 1)}>&#9660;</button>
@@ -171,6 +181,7 @@
                       <form onsubmit={(e) => submitSection(e, slug)}>
                         <!-- svelte-ignore a11y_autofocus -->
                         <input placeholder="Section title" bind:value={sectionTitleText} autofocus aria-label="New section title" />
+                        <label class="outline-opt" title="Add it to the outline now and write it later"><input type="checkbox" bind:checked={sectionOutline} /> Outline only</label>
                         <button type="submit" class="small" disabled={!sectionTitleText.trim()}>Add</button>
                         <button type="button" class="small" onclick={() => (addingSection = null)}>Cancel</button>
                       </form>

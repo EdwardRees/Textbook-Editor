@@ -21,6 +21,11 @@ import type { BookConfig, Chapter } from "./types.ts";
  *   # optional subsections: chapters/<slug>/<name>.md, listed in order per chapter
  *   [textbook.sections]
  *   "01" = ["casting", "data_types"]
+ *
+ *   # optional outline-only entries (SUMMARY.md's `[Title]()`): listed in parts/sections but no file yet
+ *   [textbook.drafts]
+ *   boolean-algebra = "Boolean Algebra"
+ *   "01/loops" = "Loops"
  */
 export function loadConfig(root: string): BookConfig {
   const file = path.join(root, "book.toml");
@@ -39,11 +44,16 @@ export function loadConfig(root: string): BookConfig {
       if (Array.isArray(list) && list.length) sections[slug] = list.map(String);
     }
   }
+  const drafts: Record<string, string> = {};
+  if (tb.drafts && typeof tb.drafts === "object" && !Array.isArray(tb.drafts)) {
+    for (const [k, v] of Object.entries(tb.drafts)) if (typeof v === "string" && v.trim()) drafts[k] = v;
+  }
   return {
     title: String(doc.book?.title ?? "Untitled Book"),
     parts,
     leakMarkers: (tb.leak_markers ?? []).map(String),
     sections,
+    drafts,
   };
 }
 
