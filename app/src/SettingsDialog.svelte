@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { setTheme } from "./lib/themeState.svelte.ts";
+  import { THEMES } from "./lib/themes.ts";
   import { bundledCompiler, detectAll, detectWakaTime, type WakaTimeStatus } from "./lib/tools.ts";
   import {
     clampTimeout, loadGlobalSettings, loadToolPaths, missingTools, saveGlobalSettings, saveToolPaths, TOOL_NAMES,
@@ -35,6 +37,11 @@
   let markersText = $state((leakMarkers ?? []).join("\n"));
   let timeoutText = $state(String(g.timeoutSecs));
   let waka: WakaTimeStatus | null = $state(null);
+  const lightThemes = THEMES.filter((t) => !t.dark);
+  const darkThemes = THEMES.filter((t) => t.dark);
+  // Live preview while the dialog is open; closing without Save puts the saved theme back.
+  $effect(() => { setTheme(g.theme); });
+  onDestroy(() => setTheme(loadGlobalSettings().theme));
 
   async function detectWaka() {
     waka = null;
@@ -143,6 +150,16 @@
         <button onclick={() => void detect()} disabled={detecting}>{detecting ? "Detecting..." : "Re-detect"}</button>
         <span class="muted small-note">Compiler bundle: <span class:err={!compiler.ok}>{compiler.text || "..."}</span></span>
       </div>
+
+      <h3>Appearance</h3>
+      <label class="row">Theme
+        <select bind:value={g.theme} aria-label="Colour theme">
+          <option value="system">System (follow light/dark)</option>
+          <optgroup label="Light">{#each lightThemes as t}<option value={t.id}>{t.name}</option>{/each}</optgroup>
+          <optgroup label="Dark">{#each darkThemes as t}<option value={t.id}>{t.name}</option>{/each}</optgroup>
+        </select>
+      </label>
+      <p class="muted small-note">Applies to the app and the editors (including line numbers). Choose, then press Save to keep it. The book preview on the right is rendered by mdBook and keeps its own look.</p>
 
       <h3>Defaults</h3>
       <label class="row"><input type="checkbox" bind:checked={g.previewOnSave} /> Preview on save (for projects that have not set it)</label>

@@ -3,6 +3,8 @@
 //  - global (all projects): tool path overrides + defaults for new projects + exercise timeout
 //  - per project: viewer mode, active edition, toggles (these start from the global defaults)
 
+import { DEFAULT_THEME, isThemeId } from "./themes.ts";
+
 export const SETTINGS_VERSION = 1;
 export const TOOLS_KEY = "textbook-editor:tool-paths";
 export const GLOBAL_KEY = "textbook-editor:global-settings";
@@ -87,9 +89,11 @@ export interface GlobalSettings {
   wakatimeHideNames: boolean;
   /** optional wakatime-cli path override */
   wakatimePath: string;
+  /** colour theme id (see themes.ts); "system" follows the OS light/dark setting */
+  theme: string;
 }
 export const DEFAULT_GLOBAL: GlobalSettings = {
-  previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "",
+  previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: DEFAULT_THEME,
 };
 
 export function clampTimeout(n: unknown, fallback = DEFAULT_GLOBAL.timeoutSecs): number {
@@ -106,6 +110,7 @@ export function parseGlobalSettings(raw: Record<string, unknown> | null): Global
     wakatime: typeof raw.wakatime === "boolean" ? raw.wakatime : d.wakatime,
     wakatimeHideNames: typeof raw.wakatimeHideNames === "boolean" ? raw.wakatimeHideNames : d.wakatimeHideNames,
     wakatimePath: typeof raw.wakatimePath === "string" ? raw.wakatimePath.trim() : d.wakatimePath,
+    theme: isThemeId(raw.theme) ? raw.theme : d.theme,
   };
 }
 

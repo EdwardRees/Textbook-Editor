@@ -41,18 +41,18 @@ test("tool paths round trip through storage; corrupt storage falls back", () => 
 });
 
 test("global settings: defaults, clamping, unknown keys, newer version", () => {
-  assert.deepEqual(parseGlobalSettings(null), { previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "" });
-  assert.deepEqual(parseGlobalSettings({ previewOnSave: false, keepWarm: "x", timeoutSecs: 9999, zzz: 1 }), { previewOnSave: false, keepWarm: false, timeoutSecs: 600, wakatime: false, wakatimeHideNames: false, wakatimePath: "" });
+  assert.deepEqual(parseGlobalSettings(null), { previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: "system" });
+  assert.deepEqual(parseGlobalSettings({ previewOnSave: false, keepWarm: "x", timeoutSecs: 9999, zzz: 1 }), { previewOnSave: false, keepWarm: false, timeoutSecs: 600, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: "system" });
   assert.deepEqual(parseGlobalSettings({ timeoutSecs: -3 }).timeoutSecs, 10);
   assert.equal(parseGlobalSettings({ version: 99, previewOnSave: false }).previewOnSave, true);
   assert.equal(clampTimeout("5"), 10);
   const kv = fakeKV();
-  const full = { previewOnSave: false, keepWarm: true, timeoutSecs: 20, wakatime: true, wakatimeHideNames: true, wakatimePath: "/x" };
+  const full = { previewOnSave: false, keepWarm: true, timeoutSecs: 20, wakatime: true, wakatimeHideNames: true, wakatimePath: "/x", theme: "darcula" };
   saveGlobalSettings(full, kv);
   assert.deepEqual(loadGlobalSettings(kv), full);
   // settings stored before the WakaTime options existed still load, with those options off
   kv.data[GLOBAL_KEY] = JSON.stringify({ version: 1, previewOnSave: false, keepWarm: true, timeoutSecs: 20 });
-  assert.deepEqual(loadGlobalSettings(kv), { ...full, wakatime: false, wakatimeHideNames: false, wakatimePath: "" });
+  assert.deepEqual(loadGlobalSettings(kv), { ...full, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: "system" });
   saveGlobalSettings(full, kv);
   assert.equal(JSON.parse(kv.data[GLOBAL_KEY]).version, SETTINGS_VERSION);
   kv.data[GLOBAL_KEY] = "garbage";
@@ -156,4 +156,10 @@ test("global settings: wakatime fields are validated", () => {
   assert.equal(g.wakatimeHideNames, false);
   assert.equal(g.wakatimePath, "/x/wakatime-cli");
   assert.equal(parseGlobalSettings(null).wakatime, false);
+});
+
+test("global settings: theme must be a known id", () => {
+  assert.equal(parseGlobalSettings({ theme: "catppuccin-mocha" }).theme, "catppuccin-mocha");
+  assert.equal(parseGlobalSettings({ theme: "not-a-theme" }).theme, "system");
+  assert.equal(parseGlobalSettings({ theme: 5 }).theme, "system");
 });

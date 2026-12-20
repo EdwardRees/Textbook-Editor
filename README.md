@@ -199,6 +199,15 @@ up yet, and the app offers **Import chapters**. The same thing from the terminal
 - Not handled: images or other assets in `src/` and relative links between chapters are not rewritten, so check those
   after importing.
 
+## Themes
+
+Settings > Appearance picks the colour theme for the whole app and both editors (text, line numbers, syntax colours). It
+previews while the dialog is open and is kept when you press Save. **System** follows the OS light/dark setting; the
+others are Light, Dark, Catppuccin (Latte, Frappé, Macchiato, Mocha), Tokyo Night (and Storm), Darcula, Dracula, One Dark,
+Nord, Gruvbox Dark, Solarized Dark, Monokai and GitHub Dark. Themes are plain data in `app/src/lib/themes.ts`: add an entry
+there to add a theme (the tests check that every palette is complete and readable). The book preview on the right is
+rendered by mdBook and keeps mdBook's own look.
+
 ## WakaTime (optional)
 
 Settings > WakaTime, off by default. When enabled, the app runs `wakatime-cli` (found in `~/.wakatime/`, Homebrew dirs or

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import { EditorView, keymap } from "@codemirror/view";
-  import { EditorState } from "@codemirror/state";
+  import { Compartment, EditorState } from "@codemirror/state";
   import { basicSetup } from "codemirror";
+  import { editorTheme } from "./lib/editorTheme.ts";
+  import { themeState } from "./lib/themeState.svelte.ts";
   import { markdown } from "@codemirror/lang-markdown";
   import { python } from "@codemirror/lang-python";
 
@@ -56,6 +58,12 @@
     }
   }
 
+  const themeComp = new Compartment();
+  $effect(() => {
+    const dark = themeState.dark; // reconfigure when the app theme flips between light and dark
+    view?.dispatch({ effects: themeComp.reconfigure(editorTheme(dark)) });
+  });
+
   onMount(() => {
     onactivity?.(false);
     view = new EditorView({
@@ -64,6 +72,7 @@
         doc: initial,
         extensions: [
           basicSetup,
+          themeComp.of(editorTheme(themeState.dark)),
           EditorView.lineWrapping,
           ...(language === "python" ? [python()] : language === "markdown" ? [markdown()] : []),
           keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void flush(), true) }]),
