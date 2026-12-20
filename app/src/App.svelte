@@ -22,7 +22,7 @@
     parseParts, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, allSlugs, slugify, uniqueSlug, extractTitle, type Part,
   } from "./lib/bookModel.ts";
   import {
-    pickProjectFolder, getLastProject, setLastProject, readBook, writeBook, readChapter, writeChapter,
+    pickProjectFolder, checkAccess, getLastProject, setLastProject, readBook, writeBook, readChapter, writeChapter,
     createChapter, chapterTitle,
   } from "./lib/project.ts";
 
@@ -81,6 +81,7 @@
     error = "";
     try {
       bookText = await readBook(path);
+      await checkAccess(path);
       parts = parseParts(bookText);
       bookTitle = parseTitle(bookText);
       root = path;

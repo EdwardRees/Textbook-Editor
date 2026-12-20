@@ -24,7 +24,8 @@ export const setLastProject = (p: string | null) => {
 };
 
 export async function pickProjectFolder(): Promise<string | null> {
-  const r = await open({ directory: true, multiple: false, title: "Open textbook project" });
+  // recursive: without it only the folder itself is added to the fs scope, and chapters/, code/ ... are "forbidden path"
+  const r = await open({ directory: true, multiple: false, recursive: true, title: "Open textbook project" });
   return typeof r === "string" ? r : null;
 }
 
@@ -39,6 +40,20 @@ export async function readBook(root: string): Promise<string> {
   }
   if (!ok) throw new Error(`No book.toml found in ${root}. Choose the project folder that contains book.toml.`);
   return readTextFile(file);
+}
+
+/**
+ * Throws a user-readable Error when the app was not granted access to the project's subfolders (a folder picked by an
+ * older version, or remembered without recursive access). Choosing the folder again grants it.
+ */
+export async function checkAccess(root: string): Promise<void> {
+  try {
+    await exists(await join(root, "chapters"));
+  } catch (e) {
+    throw new Error(
+      `The app does not have access to the files inside ${root} (${e}). Use "Open project…" and choose the folder again to grant access.`,
+    );
+  }
 }
 
 export async function writeBook(root: string, text: string): Promise<void> {
