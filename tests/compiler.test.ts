@@ -41,7 +41,7 @@ test("student build contains no solution; instructor does; leak check passes", (
   const root = tmpProject();
   const r = build({ root, mdbook: true });
   assert.ok(r.ok, JSON.stringify(r.issues));
-  const html = (e: string) => fs.readFileSync(path.join(root, "build", e, "book/ch02-loops.html"), "utf8");
+  const html = (e: string) => fs.readFileSync(path.join(root, "build", e, "book/ch02-loops/index.html"), "utf8");
   assert.ok(!html("student").includes("result += n"));
   assert.ok(!html("student").includes("Pace tip"));
   assert.ok(html("student").includes("your code here"));
@@ -53,7 +53,7 @@ test("student build contains no solution; instructor does; leak check passes", (
 test("leak check catches a leaked solution and custom markers", () => {
   const root = tmpProject();
   build({ root, mdbook: true });
-  const f = path.join(root, "build/student/book/ch01-intro.html");
+  const f = path.join(root, "build/student/book/ch01-intro/index.html");
   fs.appendFileSync(f, "<pre>for n in nums:\n    result += n</pre> INSTRUCTOR-ONLY");
   const msgs = leakCheck(root).map((i) => i.message).join("\n");
   assert.match(msgs, /solution code from ch02-loops\/ex1/);
@@ -76,7 +76,7 @@ test("clean:false updates in place, keeps the directory, removes stale chapter f
   const stale = path.join(stud, "src/old-chapter.md");
   fs.writeFileSync(stale, "# old solution leak: result += n");
   const ino = fs.statSync(stud).ino;
-  const f = path.join(stud, "src/ch01-intro.md");
+  const f = path.join(stud, "src/ch01-intro/README.md");
   const m1 = fs.statSync(f).mtimeMs;
   const r = build({ root, mdbook: false, clean: false });
   assert.ok(r.ok);
@@ -92,12 +92,12 @@ test("clean:false picks up edits and never leaves solutions in student", () => {
   const chap = path.join(root, "chapters/ch01-intro/chapter.md");
   fs.appendFileSync(chap, "\nNEW-TEXT\n");
   // simulate a stale solution sitting in student src
-  fs.writeFileSync(path.join(root, "build/student/src/ch02-loops.md"), "result += n");
+  fs.writeFileSync(path.join(root, "build/student/src/ch02-loops/README.md"), "result += n");
   build({ root, mdbook: false, clean: false });
   const s = (e: string, f: string) => fs.readFileSync(path.join(root, "build", e, "src", f), "utf8");
-  assert.match(s("student", "ch01-intro.md"), /NEW-TEXT/);
-  assert.ok(!s("student", "ch02-loops.md").includes("result += n"));
-  assert.ok(s("instructor", "ch02-loops.md").includes("result += n"));
+  assert.match(s("student", "ch01-intro/README.md"), /NEW-TEXT/);
+  assert.ok(!s("student", "ch02-loops/README.md").includes("result += n"));
+  assert.ok(s("instructor", "ch02-loops/README.md").includes("result += n"));
 });
 
 test("validate: orphan folders, duplicate listing, shared prefixes, missing chapter.md", () => {
@@ -127,27 +127,36 @@ test("validate: orphan alone is only a warning and build still succeeds", () => 
   assert.ok(build({ root, mdbook: false }).ok);
 });
 
-test("code folder: copied beside and inside src, includes resolve, missing include warns, stale copy removed", () => {
+test("code folder: copied beside and inside src, includes resolve from chapter folders, missing include warns, stale copy removed", () => {
   const root = tmpProject();
   fs.mkdirSync(path.join(root, "code/sub"), { recursive: true });
   fs.writeFileSync(path.join(root, "code/sub/a.py"), "print('A')\n");
-  fs.writeFileSync(path.join(root, "chapters/ch01-intro/chapter.md"), "# Intro\n\n```python\n{{#include ../code/sub/a.py}}\n```\n\n{{#include code/sub/a.py}}\n{{#include ../code/nope.py}}\n{{#include snippets/old.py}}\n{{#include https-ish/x.py}}\n");
+  // chapters are built as src/<slug>/README.md, so both ../code (src/code) and ../../code (beside src) resolve
+  fs.writeFileSync(path.join(root, "chapters/ch01-intro/chapter.md"), "# Intro\n\n{{#include ../code/sub/a.py}}\n{{#include ../../code/sub/a.py:2}}\n{{#include ../../code/nope.py}}\n{{#include ../../snippets/old.py}}\n{{#include https-ish/x.py}}\n");
   const issues = validate(root);
   const missing = issues.filter((i) => /does not exist/.test(i.message)).map((i) => i.message);
-  assert.equal(missing.length, 2);
+  assert.equal(missing.length, 2, missing.join("\n"));
   assert.match(missing[0], /code\/nope\.py/);
   assert.match(missing[1], /snippets\/old\.py/);
   assert.ok(issues.every((i) => i.level !== "error"));
-  fs.writeFileSync(path.join(root, "chapters/ch01-intro/chapter.md"), "# Intro\n\n```python\n{{#include ../code/sub/a.py}}\n```\n");
+  fs.writeFileSync(path.join(root, "chapters/ch01-intro/chapter.md"), "# Intro\n\n```python\n{{#include ../../code/sub/a.py}}\n```\n");
   const r = build({ root, mdbook: true });
   assert.ok(r.ok, JSON.stringify(r.issues));
   for (const ed of ["student", "instructor"]) {
     assert.ok(fs.existsSync(path.join(root, "build", ed, "code/sub/a.py")));
     assert.ok(fs.existsSync(path.join(root, "build", ed, "src/code/sub/a.py")));
-    assert.match(fs.readFileSync(path.join(root, "build", ed, "book/ch01-intro.html"), "utf8"), /print\(.*A.*\)/);
+    assert.match(fs.readFileSync(path.join(root, "build", ed, "book/ch01-intro/index.html"), "utf8"), /print\(.*A.*\)/);
   }
   fs.rmSync(path.join(root, "code"), { recursive: true });
   build({ root, mdbook: false, clean: false });
   assert.ok(!fs.existsSync(path.join(root, "build/student/code")));
   assert.ok(!fs.existsSync(path.join(root, "build/student/src/code")));
+});
+
+test("a chapter named like a code folder is rejected", () => {
+  const root = tmpProject();
+  fs.mkdirSync(path.join(root, "chapters/code"), { recursive: true });
+  fs.writeFileSync(path.join(root, "chapters/code/chapter.md"), "# Code\n");
+  fs.writeFileSync(path.join(root, "book.toml"), '[book]\ntitle = "T"\n[textbook]\nchapters = ["code"]\n');
+  assert.ok(validate(root).some((i) => i.level === "error" && /reserved/.test(i.message)));
 });

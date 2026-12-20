@@ -5,7 +5,8 @@ import { parse as parseToml } from "smol-toml";
 // smol-toml returns null-prototype objects; normalise so deepEqual compares by value.
 const parse = (t: string): any => JSON.parse(JSON.stringify(parseToml(t)));
 import {
-  parseParts, parseTitle, serializeParts, moveChapter, movePart, slugify, uniqueSlug,
+  setLeakMarkers,
+  parseParts, parseSections, parseTitle, serializeParts, addSection, moveSection, newSectionName, isValidSectionName, moveChapter, movePart, slugify, uniqueSlug,
   addChapter, extractTitle, newChapterMarkdown,
 } from "../app/src/lib/bookModel.ts";
 
@@ -85,4 +86,51 @@ test("serialize keeps flat form, and converts when parts appear", () => {
 test("serialize works on a book.toml with no [textbook] table yet", () => {
   const out = serializeParts('[book]\ntitle = "T"\n', [{ chapters: ["a"] }]);
   assert.deepEqual(parse(out), { book: { title: "T" }, textbook: { chapters: ["a"] } });
+});
+
+const WITH_SECTIONS = `[book]
+title = "T"
+
+[textbook]
+leak_markers = ["X"]
+
+[[textbook.parts]]
+chapters = ["01", "02"]
+
+[textbook.sections]
+"01" = ["programming_languages", "data_types", "casting"]
+`;
+
+test("sections: parse, and they survive a chapter reorder and a leak-marker save", () => {
+  assert.deepEqual(parseSections(WITH_SECTIONS), { "01": ["programming_languages", "data_types", "casting"] });
+  assert.deepEqual(parseSections('[book]\ntitle = "T"\n'), {});
+  const reordered = serializeParts(WITH_SECTIONS, [{ chapters: ["02", "01"] }]);
+  assert.deepEqual(parseSections(reordered), parseSections(WITH_SECTIONS));
+  assert.deepEqual(parseParts(reordered), [{ chapters: ["02", "01"] }]);
+  const marked = setLeakMarkers(WITH_SECTIONS, ["A", "B"]);
+  assert.deepEqual(parseSections(marked), parseSections(WITH_SECTIONS));
+  assert.deepEqual(parse(marked).textbook.leak_markers, ["A", "B"]);
+});
+
+test("sections: add, move, and write back (empty lists are dropped)", () => {
+  let sec = parseSections(WITH_SECTIONS);
+  sec = moveSection(sec, "01", 2, -1);
+  assert.deepEqual(sec["01"], ["programming_languages", "casting", "data_types"]);
+  assert.equal(moveSection(sec, "01", 0, -1), sec); // at the top: unchanged
+  assert.equal(moveSection(sec, "01", 2, 1), sec); // at the bottom: unchanged
+  sec = addSection(sec, "02", "loops");
+  const out = serializeParts(WITH_SECTIONS, parseParts(WITH_SECTIONS), sec);
+  assert.deepEqual(parseSections(out), sec);
+  assert.deepEqual(parseSections(serializeParts(out, parseParts(out), { "01": [], "02": ["loops"] })), { "02": ["loops"] });
+  assert.ok(!/sections/.test(serializeParts(out, parseParts(out), {})));
+});
+
+test("section names: slugified, de-duplicated, never reserved", () => {
+  assert.equal(newSectionName("Data Types", []), "data-types");
+  assert.equal(newSectionName("Data Types", ["data-types"]), "data-types-2");
+  assert.equal(newSectionName("README", []), "readme-page");
+  assert.equal(newSectionName("Chapter", []), "chapter-page");
+  assert.equal(newSectionName("Index", []), "index-page"); // mdBook renders README.md as index, so index.md would collide
+  assert.ok(isValidSectionName("data_types") && isValidSectionName("ex-01.v2"));
+  assert.ok(!isValidSectionName("chapter") && !isValidSectionName("README") && !isValidSectionName("index") && !isValidSectionName("a/b") && !isValidSectionName("x.md") && !isValidSectionName(".hid"));
 });

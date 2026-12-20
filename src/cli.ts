@@ -15,6 +15,7 @@ Options:
   --no-clean         update build/<edition> in place instead of wiping it (keeps \`mdbook serve\` alive)
   --edition <name>   build only student or instructor (repeatable)
   --dry-run          (import) only report what would be imported
+  --replace          (import) redo an earlier import: the existing chapters/ folder is moved to chapters.bak-<time> first
   --json             (import, validate) print {"issues":[...]} as JSON on stdout; exit code 1 if any error`;
 
 function print(issues: Issue[]) {
@@ -23,11 +24,12 @@ function print(issues: Issue[]) {
 
 const args = process.argv.slice(2);
 const cmd = args.shift();
-const flags = { json: false, dryRun: false, mdbook: true, clean: true, editions: [] as Edition[], mdbookPath: undefined as string | undefined };
+const flags = { json: false, dryRun: false, replace: false, mdbook: true, clean: true, editions: [] as Edition[], mdbookPath: undefined as string | undefined };
 const pos: string[] = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--json") flags.json = true;
   else if (args[i] === "--dry-run") flags.dryRun = true;
+  else if (args[i] === "--replace") flags.replace = true;
   else if (args[i] === "--no-mdbook") flags.mdbook = false;
   else if (args[i] === "--no-clean") flags.clean = false;
   else if (args[i] === "--edition") flags.editions.push(args[++i] as Edition);
@@ -38,11 +40,11 @@ const root = path.resolve(pos[0] ?? ".");
 
 if (cmd === "import") {
   try {
-    if (!needsImport(root)) throw new Error("Nothing to import: there is no src/SUMMARY.md, or chapters are already set up in this project.");
-    const plan = flags.dryRun ? planImport(root) : applyImport(root);
-    if (flags.json) console.log(JSON.stringify({ ok: true, dryRun: flags.dryRun, chapters: plan.files.length, parts: plan.parts, warnings: plan.warnings }));
+    if (!needsImport(root, { replace: flags.replace })) throw new Error("Nothing to import: there is no src/SUMMARY.md, or chapters are already set up in this project.");
+    const plan = flags.dryRun ? planImport(root, { replace: flags.replace }) : applyImport(root, { replace: flags.replace });
+    if (flags.json) console.log(JSON.stringify({ ok: true, dryRun: flags.dryRun, chapters: plan.parts.reduce((n, p) => n + p.chapters.length, 0), sections: Object.values(plan.sections).reduce((n, l) => n + l.length, 0), parts: plan.parts, warnings: plan.warnings }));
     else {
-      console.log(`${flags.dryRun ? "Would import" : "Imported"} ${plan.files.length} chapter(s) in ${plan.parts.length} part(s).`);
+      console.log(`${flags.dryRun ? "Would import" : "Imported"} ${plan.parts.reduce((n, p) => n + p.chapters.length, 0)} chapter(s) with ${Object.values(plan.sections).reduce((n, l) => n + l.length, 0)} section(s) in ${plan.parts.length} part(s).`);
       for (const w of plan.warnings) console.error(`WARNING: ${w}`);
     }
     process.exit(0);

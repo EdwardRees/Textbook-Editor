@@ -9,3 +9,6 @@ leak_markers = ["INSTRUCTOR-ONLY"]
 [[textbook.parts]]
 title = "Foundations"
 chapters = ["ch01-intro", "ch02-loops"]
+
+[textbook.sections]
+ch01-intro = ["why-python"]

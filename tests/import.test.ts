@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applyImport, needsImport, parseSummary, planImport, loadConfig } from "../src/compiler/index.ts";
+import { applyImport, build, needsImport, parseSummary, planImport, loadConfig, validate } from "../src/compiler/index.ts";
 
 const SUMMARY = `# Summary
 
@@ -50,35 +50,37 @@ test("parseSummary: parts, prefix/suffix, drafts, separators", () => {
   assert.equal(p.entries.find((e) => e.title === "Contributors")!.partIndex, 3);
 });
 
-test("planImport: slugs, warnings, flattening, duplicates", () => {
+test("planImport: slugs, sections, warnings, duplicates", () => {
   const plan = planImport(project());
   assert.deepEqual(plan.parts, [
     { chapters: ["intro"] },
-    { title: "User Guide", chapters: ["guide-install", "guide-nested"] },
+    { title: "User Guide", chapters: ["guide-install"] },
     { title: "Reference", chapters: ["api"] },
     { chapters: ["contrib"] },
   ]);
+  assert.deepEqual(plan.sections, { "guide-install": ["nested"] });
   const w = plan.warnings.join("\n");
-  assert.match(w, /draft chapter "Draft"/);
+  assert.match(w, /Skipped 1 draft entry with no file yet \("Draft"\)/);
   assert.match(w, /external link "Web"/);
   assert.match(w, /src\/nope\.md does not exist/);
   assert.match(w, /duplicate entry for src\/api\.md/);
-  assert.match(w, /1 nested sub-chapter/);
 });
 
-test("applyImport: copies chapters, keeps src and book.toml content, config loads", () => {
+test("applyImport: copies chapters and sections, keeps src and book.toml content, config loads", () => {
   const root = project();
   assert.equal(needsImport(root), true);
   applyImport(root);
   assert.equal(fs.readFileSync(path.join(root, "chapters/intro/chapter.md"), "utf8"), "# Welcome\n\nHi\n");
   assert.equal(fs.readFileSync(path.join(root, "chapters/guide-install/chapter.md"), "utf8"), "# Installation\n\nNo heading here\n");
+  assert.equal(fs.readFileSync(path.join(root, "chapters/guide-install/nested.md"), "utf8"), "# Nested\n");
   assert.ok(fs.existsSync(path.join(root, "src/intro.md")));
   const toml = fs.readFileSync(path.join(root, "book.toml"), "utf8");
   assert.match(toml, /title = "Guide" # keep/);
   assert.match(toml, /default-theme = "navy"/);
   const cfg = loadConfig(root);
   assert.equal(cfg.title, "Guide");
-  assert.deepEqual(cfg.parts.map((p) => p.chapters), [["intro"], ["guide-install", "guide-nested"], ["api"], ["contrib"]]);
+  assert.deepEqual(cfg.parts.map((p) => p.chapters), [["intro"], ["guide-install"], ["api"], ["contrib"]]);
+  assert.deepEqual(cfg.sections, { "guide-install": ["nested"] });
   assert.equal(needsImport(root), false); // second run does nothing
 });
 
@@ -98,4 +100,134 @@ test("planImport never overwrites an existing chapter folder and stays inside sr
   const plan = planImport(root);
   assert.deepEqual(plan.parts, [{ chapters: ["api-2"] }]);
   assert.match(plan.warnings.join("\n"), /not a Markdown file inside src/);
+});
+
+// A book laid out like a typical mdBook: src/01/README.md is the chapter, its sections sit beside it, deeper pages nest below.
+function sectionedBook() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-sec-"));
+  const w = (f: string, c: string) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), c); };
+  w("book.toml", '[book]\ntitle = "Py"\n\n[textbook]\nleak_markers = ["SECRET-MARK"]\n');
+  w("code/projects/madlibs.py", "# ANCHOR: story\nprint('hi')\n# ANCHOR_END: story\n");
+  w("src/SUMMARY.md", `# Summary
+
+[Preface](./preface/README.md)
+
+# Foundation
+
+- [Basics](./01/README.md)
+    - [Programming Languages](./01/programming_languages.md)
+    - [Data Types](./01/data_types.md)
+    - [Variables](./01/variables.md)
+        - [Exercise: Print Values](./01/exercises/01/README.md)
+    - [Casting](./01/casting.md)
+    - [Project 1](./01/project/README.md)
+- [Conditionals](./02/README.md)
+    - [Operators](./02/conditional_operators.md)
+    - [Boolean Algebra]()
+        - [Truth Tables]()
+- [Loops]()
+    - [Break](./loops/break.md)
+
+# Appendix
+
+- [Solutions](./exercise_solutions/README.md)
+`);
+  w("src/preface/README.md", "# Preface\n\nSee [basics](../01/README.md).\n");
+  w("src/01/README.md", "# Basics\n\nSee [casting](./casting.md) and [data](./data_types.md).\n");
+  w("src/01/programming_languages.md", "# Programming Languages\n");
+  w("src/01/data_types.md", "# Data Types\n");
+  w("src/01/variables.md", "# Variables\n");
+  w("src/01/exercises/01/README.md", "# Exercise: Print Values\n");
+  w("src/01/casting.md", "# Casting\n\n:::instructor\nSECRET-MARK teacher note\n:::\n\n```python\n{{#include ../../code/projects/madlibs.py:story}}\n```\n\nBack to [chapter](./README.md).\n");
+  w("src/01/project/README.md", "# Project 1: Madlibs\n\nSee [ops](../../02/README.md), [vars](../variables.md), [dir](../../02/), [cast](../casting.md#x), [kept](./index.md), [web](https://a.b/README.md), [pre](../preface-nope.md).\n\n```md\n[fenced](../../02/README.md)\n```\n");
+  w("src/02/README.md", "# Conditionals\n");
+  w("src/02/conditional_operators.md", "# Operators\n");
+  w("src/loops/break.md", "# Break\n");
+  w("src/exercise_solutions/README.md", "# Solutions\n");
+  return root;
+}
+
+test("import: README in a folder names the chapter; nested pages become sections in SUMMARY order", () => {
+  const root = sectionedBook();
+  const plan = planImport(root);
+  assert.deepEqual(plan.parts, [
+    { chapters: ["preface"] },
+    { title: "Foundation", chapters: ["01", "02", "loops"] },
+    { title: "Appendix", chapters: ["exercise_solutions"] },
+  ]);
+  assert.deepEqual(plan.sections, {
+    "01": ["programming_languages", "data_types", "variables", "exercises-01", "casting", "project"],
+    "02": ["conditional_operators"],
+    loops: ["break"],
+  });
+  const w = plan.warnings.join("\n");
+  assert.match(w, /1 entry nested more than one level below a chapter were flattened/);
+  assert.match(w, /"Loops" has no file in SUMMARY\.md; created a title-only chapter/);
+  assert.match(w, /Skipped 2 draft entries/);
+  applyImport(root);
+  assert.equal(fs.readFileSync(path.join(root, "chapters/loops/chapter.md"), "utf8"), "# Loops\n\n");
+  assert.ok(fs.existsSync(path.join(root, "chapters/01/exercises-01.md")));
+  assert.ok(fs.existsSync(path.join(root, "chapters/01/project.md")));
+  // order is the SUMMARY's, not alphabetical (data_types is listed after programming_languages, casting after variables)
+  assert.deepEqual(loadConfig(root).sections["01"].slice(0, 3), ["programming_languages", "data_types", "variables"]);
+  assert.equal(validate(root).filter((i) => i.level === "error").length, 0);
+});
+
+test("import --replace: moves the old chapters/ aside and redoes the import", () => {
+  const root = project();
+  applyImport(root);
+  fs.writeFileSync(path.join(root, "chapters/intro/chapter.md"), "# Edited\n");
+  assert.equal(needsImport(root), false);
+  assert.equal(needsImport(root, { replace: true }), true);
+  applyImport(root, { replace: true });
+  assert.equal(fs.readFileSync(path.join(root, "chapters/intro/chapter.md"), "utf8"), "# Welcome\n\nHi\n");
+  const bak = fs.readdirSync(root).find((n) => n.startsWith("chapters.bak-"))!;
+  assert.equal(fs.readFileSync(path.join(root, bak, "intro/chapter.md"), "utf8"), "# Edited\n");
+});
+
+test("sections build: layout keeps ./sibling and ../../code paths valid; instructor text never reaches students", () => {
+  const root = sectionedBook();
+  applyImport(root);
+  const r = build({ root, mdbook: true });
+  assert.ok(r.ok, JSON.stringify(r.issues));
+  const html = (ed: string, f: string) => fs.readFileSync(path.join(root, "build", ed, "book", f), "utf8");
+  for (const ed of ["student", "instructor"]) {
+    assert.ok(fs.existsSync(path.join(root, "build", ed, "src/01/README.md")));
+    assert.ok(fs.existsSync(path.join(root, "build", ed, "src/01/casting.md")));
+    assert.ok(fs.existsSync(path.join(root, "build", ed, "src/preface/README.md")));
+    assert.ok(!fs.existsSync(path.join(root, "build", ed, "src/preface.md")));
+    assert.match(html(ed, "01/casting.html"), /print\(.*hi.*\)/); // ../../code include resolved
+    assert.match(html(ed, "01/index.html"), /href="\.\/casting\.html"/); // ./casting.md link between a chapter and its section
+    assert.match(html(ed, "01/casting.html"), /href="\.\/index\.html"/);
+    assert.match(html(ed, "preface/index.html"), /href="\.\.\/01\/index\.html"/);
+  }
+  assert.ok(!html("student", "01/casting.html").includes("SECRET-MARK"));
+  assert.match(html("instructor", "01/casting.html"), /SECRET-MARK/);
+  assert.ok(!fs.readFileSync(path.join(root, "build/student/book.toml"), "utf8").includes("SECRET-MARK"));
+  const summary = fs.readFileSync(path.join(root, "build/student/src/SUMMARY.md"), "utf8");
+  assert.match(summary, /- \[Basics\]\(01\/README\.md\)\n  - \[Programming Languages\]\(01\/programming_languages\.md\)/);
+});
+
+test("import rewrites relative links of pages that moved; the built links all resolve", () => {
+  const root = sectionedBook();
+  applyImport(root);
+  const moved = fs.readFileSync(path.join(root, "chapters/01/project.md"), "utf8");
+  assert.match(moved, /\[ops\]\(\.\.\/02\/README\.md\)/);
+  assert.match(moved, /\[vars\]\(variables\.md\)/);
+  assert.match(moved, /\[dir\]\(\.\.\/02\/README\.md\)/);
+  assert.match(moved, /\[cast\]\(casting\.md#x\)/);
+  assert.match(moved, /\[web\]\(https:\/\/a\.b\/README\.md\)/); // external: untouched
+  assert.match(moved, /\[pre\]\(\.\.\/preface-nope\.md\)/); // not an imported page: untouched
+  assert.match(moved, /\[fenced\]\(\.\.\/\.\.\/02\/README\.md\)/); // inside a code fence: untouched
+  // pages that did not move keep their links as written
+  assert.match(fs.readFileSync(path.join(root, "chapters/01/chapter.md"), "utf8"), /\[casting\]\(\.\/casting\.md\) and \[data\]\(\.\/data_types\.md\)/);
+  assert.match(fs.readFileSync(path.join(root, "chapters/preface/chapter.md"), "utf8"), /\[basics\]\(\.\.\/01\/README\.md\)/);
+  const r = build({ root, mdbook: true });
+  assert.ok(r.ok, JSON.stringify(r.issues));
+  const dir = path.join(root, "build/student/book/01");
+  const page = fs.readFileSync(path.join(dir, "project.html"), "utf8");
+  for (const href of ["../02/index.html", "variables.html", "casting.html#x"]) {
+    assert.ok(page.includes(`href="${href}`) , href);
+    assert.ok(fs.existsSync(path.join(dir, href.split("#")[0])), `${href} exists`);
+  }
 });

@@ -5,8 +5,9 @@ import {
   type ServerStatus, type Timers,
 } from "../app/src/lib/viewer.ts";
 
-test("chapterUrl maps slug to <slug>.html", () => {
-  assert.equal(chapterUrl(4000, "ch02-loops"), "http://127.0.0.1:4000/ch02-loops.html");
+test("chapterUrl: chapters are folders (index.html), sections are files beside it", () => {
+  assert.equal(chapterUrl(4000, "ch02-loops"), "http://127.0.0.1:4000/ch02-loops/index.html");
+  assert.equal(chapterUrl(4000, "01", "data_types"), "http://127.0.0.1:4000/01/data_types.html");
   assert.equal(chapterUrl(4000, null), "http://127.0.0.1:4000/");
 });
 

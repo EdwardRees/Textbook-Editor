@@ -34,6 +34,18 @@ export function parseParts(text: string): Part[] {
   return [{ chapters: (tb.chapters ?? []).map(String) }];
 }
 
+/** chapter slug -> ordered section names (files chapters/<slug>/<name>.md). Chapters without sections are absent. */
+export type Sections = Record<string, string[]>;
+
+export function parseSections(text: string): Sections {
+  const raw = textbookOf(parseDoc(text)).sections;
+  const out: Sections = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [slug, list] of Object.entries(raw)) if (Array.isArray(list) && list.length) out[slug] = list.map(String);
+  }
+  return out;
+}
+
 /** The book title is mdBook's own `[book] title`. */
 export function parseTitle(text: string): string {
   const book = parseDoc(text).book;
@@ -70,8 +82,9 @@ function replaceTextbook(originalText: string, textbook: Table): string {
 /**
  * Write `parts` back into the original book.toml text, preserving everything outside the `[textbook]` tables.
  * A flat `chapters = [...]` stays flat as long as it is a single untitled part.
+ * `sections` replaces `[textbook.sections]` when given (empty lists are dropped); when omitted the table is kept as is.
  */
-export function serializeParts(originalText: string, parts: Part[]): string {
+export function serializeParts(originalText: string, parts: Part[], sections?: Sections): string {
   const tb = { ...textbookOf(parseDoc(originalText)) };
   const hadParts = Array.isArray(tb.parts);
   delete tb.parts;
@@ -80,6 +93,11 @@ export function serializeParts(originalText: string, parts: Part[]): string {
     tb.chapters = [...parts[0].chapters];
   } else {
     tb.parts = parts.map((p) => (p.title ? { title: p.title, chapters: [...p.chapters] } : { chapters: [...p.chapters] }));
+  }
+  if (sections) {
+    const kept = Object.fromEntries(Object.entries(sections).filter(([, list]) => list.length).map(([k, list]) => [k, [...list]]));
+    if (Object.keys(kept).length) tb.sections = kept;
+    else delete tb.sections;
   }
   return replaceTextbook(originalText, tb);
 }
@@ -171,4 +189,34 @@ export function setLeakMarkers(originalText: string, markers: string[]): string 
   if (list.length) tb.leak_markers = list;
   else delete tb.leak_markers;
   return replaceTextbook(originalText, tb);
+}
+
+// ---- sections ------------------------------------------------------------------------------------
+export const RESERVED_SECTION_NAMES = ["chapter", "readme", "index", "summary"];
+
+/** Same rule as the compiler: a plain file stem, not one the build uses for the chapter itself. */
+export function isValidSectionName(name: string): boolean {
+  return /^[A-Za-z0-9][\w.-]*$/.test(name) && !/\.md$/i.test(name) && !RESERVED_SECTION_NAMES.includes(name.toLowerCase());
+}
+
+/** A free section file name for a new section titled `title` (slugified, de-duplicated against the chapter's files). */
+export function newSectionName(title: string, taken: Iterable<string>): string {
+  const used = new Set([...taken, ...RESERVED_SECTION_NAMES]);
+  let base = slugify(title);
+  if (RESERVED_SECTION_NAMES.includes(base)) base += "-page";
+  return uniqueSlug(base, used);
+}
+
+export function addSection(sections: Sections, slug: string, name: string): Sections {
+  return { ...sections, [slug]: [...(sections[slug] ?? []), name] };
+}
+
+/** Moves a section one step (`delta` -1 = up, +1 = down) inside its chapter. */
+export function moveSection(sections: Sections, slug: string, index: number, delta: -1 | 1): Sections {
+  const list = sections[slug];
+  const to = index + delta;
+  if (!list || index < 0 || index >= list.length || to < 0 || to >= list.length) return sections;
+  const next = [...list];
+  [next[index], next[to]] = [next[to], next[index]];
+  return { ...sections, [slug]: next };
 }

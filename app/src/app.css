@@ -35,7 +35,17 @@ code { background: var(--panel); padding: 1px 4px; border-radius: 4px; }
 .grip { margin-right: 6px; opacity: .6; }
 .chapters { list-style: none; margin: 0; padding: 0 0 4px 0; min-height: 8px; }
 .chapters li { border-radius: 6px; }
-.chapters li.sel { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.chrow.sel, .sections li.sel { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 6px; }
+.chrow { border-radius: 6px; }
+.sections { list-style: none; margin: 0 0 4px 14px; padding: 0 0 0 6px; border-left: 1px solid var(--border); }
+.sections li { display: flex; align-items: center; border-radius: 6px; }
+.sections li.addsec { padding: 2px 4px; }
+.sections li.addsec form { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+.sections li.addsec input { flex: 1 1 100%; }
+button.section { flex: 1; min-width: 0; text-align: left; background: none; border: none; padding: 4px 6px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sections .mv { display: none; gap: 2px; padding-right: 4px; }
+.sections li:hover .mv, .sections li:focus-within .mv { display: inline-flex; }
+.sections .mv button { padding: 0 4px; font-size: 10px; }
 .chapters li.empty { color: var(--muted); font-size: 12px; padding: 4px 8px; }
 button.chapter { width: 100%; text-align: left; background: none; border: none; padding: 6px 8px; cursor: grab; }
 .indicator { height: 3px; background: var(--accent); border-radius: 2px; margin: 1px 0; list-style: none; }

@@ -2,8 +2,11 @@
 
 export const CODE_DIR = "code";
 
-/** The include line for a file under code/ (relative path with forward slashes). Chapters are built one level below the project's code/ copy. */
-export const includeLine = (rel: string) => `{{#include ../${CODE_DIR}/${rel}}}`;
+/**
+ * The include line for a file under code/ (relative path with forward slashes). Every chapter and section page is built
+ * as build/<edition>/src/<slug>/<page>.md, two levels below the copy of code/ that sits beside src/.
+ */
+export const includeLine = (rel: string) => `{{#include ../../${CODE_DIR}/${rel}}}`;
 
 export type CodeLanguage = "python" | "markdown" | "text";
 

@@ -10,6 +10,8 @@ export interface BookConfig {
   title: string;
   parts: BookPart[];
   leakMarkers: string[];
+  /** chapter slug -> ordered section names (files chapters/<slug>/<name>.md) */
+  sections: Record<string, string[]>;
 }
 
 export interface Exercise {

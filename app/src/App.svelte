@@ -19,11 +19,12 @@
   import { markerInsertion } from "./lib/exerciseModel.ts";
   import { ViewerSession } from "./lib/session.svelte.ts";
   import {
-    parseParts, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, allSlugs, slugify, uniqueSlug, extractTitle, type Part,
+    parseParts, parseSections, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, addSection, moveSection,
+    allSlugs, slugify, uniqueSlug, extractTitle, type Part, type Sections,
   } from "./lib/bookModel.ts";
   import {
     pickProjectFolder, checkAccess, getLastProject, setLastProject, readBook, writeBook, readChapter, writeChapter,
-    createChapter, chapterTitle,
+    createChapter, chapterTitle, readSection, writeSection, createSection, sectionTitle,
   } from "./lib/project.ts";
 
   let root: string | null = $state(null);
@@ -31,7 +32,10 @@
   let bookText = $state("");
   let parts: Part[] = $state([]);
   let titles: Record<string, string> = $state({});
+  let sections: Sections = $state({});
   let selected: string | null = $state(null);
+  /** a section of the selected chapter (chapters/<selected>/<name>.md); null = the chapter text itself */
+  let selectedSection: string | null = $state(null);
   let content: string | null = $state(null);
   let error = $state("");
   let busy = $state(false);
@@ -47,7 +51,7 @@
   let exPanel: ExercisePanel | undefined = $state();
   let selectToken = 0;
   /** an mdBook project (src/SUMMARY.md, no chapters yet) that can be imported; null = nothing to offer */
-  let importOffer: { chapters: number; warnings: string[] } | null = $state(null);
+  let importOffer: { chapters: number; sections: number; warnings: string[] } | null = $state(null);
   let importing = $state(false);
   const session = new ViewerSession();
   const waka = new WakaTimeTracker(sendHeartbeat);
@@ -83,6 +87,8 @@
       bookText = await readBook(path);
       await checkAccess(path);
       parts = parseParts(bookText);
+      sections = parseSections(bookText);
+      selectedSection = null;
       bookTitle = parseTitle(bookText);
       root = path;
       void configureWaka();
@@ -103,8 +109,10 @@
       error = e instanceof Error ? e.message : String(e);
       root = null;
       selected = null;
+      selectedSection = null;
       content = null;
       parts = [];
+      sections = {};
       titles = {};
       session.close().catch(() => {});
       setLastProject(null);
@@ -122,14 +130,14 @@
     });
     const out = JSON.parse(r.stdout.trim() || "{}");
     if (!out.ok) throw new Error(out.error ?? (r.stderr.trim() || "Import failed."));
-    return out as { chapters: number; warnings: string[] };
+    return out as { chapters: number; sections: number; warnings: string[] };
   }
 
   async function checkImport(path: string) {
     importOffer = null;
     try {
       const out = await runImport(path, true);
-      if (root === path && out.chapters > 0) importOffer = { chapters: out.chapters, warnings: out.warnings };
+      if (root === path && out.chapters > 0) importOffer = { chapters: out.chapters, sections: out.sections ?? 0, warnings: out.warnings };
     } catch { /* not an mdBook project, or nothing to import: no offer */ }
   }
 
@@ -158,6 +166,13 @@
         const t = await chapterTitle(r, slug);
         if (root === r) titles[slug] = t;
       }
+      for (const name of sections[slug] ?? []) {
+        const key = `${slug}/${name}`;
+        if (titles[key] === undefined) {
+          const t = await sectionTitle(r, slug, name);
+          if (root === r) titles[key] = t;
+        }
+      }
     }
   }
 
@@ -185,24 +200,61 @@
     }
   }
 
-  async function select(slug: string) {
-    if (slug === selected) return;
+  /** Opens a chapter (section = null) or one of its sections. */
+  async function select(slug: string, section: string | null = null) {
+    if (slug === selected && section === selectedSection) return;
     error = "";
     const my = ++selectToken;
     const r = root!;
     if (!(await flushEditors())) return;
     try {
-      const text = await readChapter(r, slug);
+      const text = section ? await readSection(r, slug, section) : await readChapter(r, slug);
       if (my !== selectToken || root !== r) return; // a newer click or a project switch won
       if (text == null) {
-        error = `chapters/${slug}/chapter.md does not exist.`;
+        error = `chapters/${slug}/${section ? `${section}.md` : "chapter.md"} does not exist.`;
         return;
       }
       selected = slug;
+      selectedSection = section;
       content = text;
       focus = null;
     } catch (e) {
-      error = `Could not read chapter: ${e}`;
+      error = `Could not read ${section ? "section" : "chapter"}: ${e}`;
+    }
+  }
+
+  /** Writes book.toml with new parts and/or sections; state changes only after the write succeeded. */
+  async function persist(nextParts: Part[], nextSections: Sections) {
+    const text = serializeParts(bookText, nextParts, nextSections);
+    await writeBook(root!, text);
+    bookText = text;
+    parts = nextParts;
+    sections = nextSections;
+    session.requestValidation();
+  }
+
+  async function newSection(slug: string, title: string) {
+    error = "";
+    try {
+      if (!(await flushEditors())) return;
+      const r = root!;
+      const { name, text } = await createSection(r, slug, title, sections[slug] ?? []);
+      await persist(parts, addSection(sections, slug, name));
+      titles[`${slug}/${name}`] = extractTitle(text, name);
+      selectToken++;
+      selected = slug;
+      selectedSection = name;
+      content = text;
+    } catch (e) {
+      error = `Could not create section: ${e}`;
+    }
+  }
+
+  async function moveSectionBy(slug: string, index: number, delta: -1 | 1) {
+    try {
+      await persist(parts, moveSection(sections, slug, index, delta));
+    } catch (e) {
+      error = `Could not write book.toml: ${e}`;
     }
   }
 
@@ -220,6 +272,7 @@
       titles[slug] = extractTitle(text, slug);
       selectToken++;
       selected = slug;
+      selectedSection = null;
       content = text;
       session.requestValidation();
     } catch (e) {
@@ -227,15 +280,16 @@
     }
   }
 
-  async function saveCurrent(r: string, slug: string, text: string) {
-    await writeChapter(r, slug, text);
-    if (root === r) titles[slug] = extractTitle(text, slug);
+  async function saveCurrent(r: string, slug: string, section: string | null, text: string) {
+    if (section) await writeSection(r, slug, section, text);
+    else await writeChapter(r, slug, text);
+    if (root === r) titles[section ? `${slug}/${section}` : slug] = extractTitle(text, section ?? slug);
     session.onSaved();
   }
 
   async function jump(t: JumpTarget) {
     showValidation = false;
-    await select(t.slug);
+    await select(t.slug, t.section ?? null);
     if (selected !== t.slug) return;
     if (t.exercise) {
       showExercises = true;
@@ -328,8 +382,8 @@
 
   {#if importOffer && root}
     <div class="banner info" role="status">
-      This looks like a standard mdBook project: found {importOffer.chapters} chapter{importOffer.chapters === 1 ? "" : "s"} in <code>src/SUMMARY.md</code>.
-      Import copies them into <code>chapters/</code> and records the order in <code>book.toml</code>; <code>src/</code> is not changed.
+      This looks like a standard mdBook project: found {importOffer.chapters} chapter{importOffer.chapters === 1 ? "" : "s"}{#if importOffer.sections} with {importOffer.sections} section{importOffer.sections === 1 ? "" : "s"}{/if} in <code>src/SUMMARY.md</code>.
+      Import copies them into <code>chapters/</code> (nested pages become sections of their chapter) and records the order in <code>book.toml</code>; <code>src/</code> is not changed.
       {#if importOffer.warnings.length}<span title={importOffer.warnings.join("\n")}>({importOffer.warnings.length} note{importOffer.warnings.length === 1 ? "" : "s"}: hover)</span>{/if}
       <button class="small primary" onclick={doImport} disabled={importing}>{importing ? "Importing..." : "Import chapters"}</button>
       <button class="small" onclick={() => (importOffer = null)}>Not now</button>
@@ -345,7 +399,7 @@
   {:else}
     <div class="body" class:full={session.settings.fullWidthViewer} class:wide={!session.settings.fullWidthViewer && session.settings.viewerMode === "split"}>
       <aside class="sidebar">
-        <ChapterTree {parts} {titles} {selected} onselect={select} onreorder={reorder} onnew={newChapter} />
+        <ChapterTree {parts} {titles} {sections} {selected} {selectedSection} onselect={select} onreorder={reorder} onnew={newChapter} onnewsection={newSection} onmovesection={moveSectionBy} />
       </aside>
       <main class="center">
         {#if selected && content !== null}
@@ -353,7 +407,10 @@
             {@const slug = selected}
             {@const r = root!}
             <div class="center-body">
-              <MarkdownEditor bind:this={editor} initial={content} onsave={(t) => saveCurrent(r, slug, t)} onactivity={(w) => waka.beat(`${r}/chapters/${slug}/chapter.md`, w)} />
+              {#key selectedSection}
+                {@const sec = selectedSection}
+                <MarkdownEditor bind:this={editor} initial={content} onsave={(t) => saveCurrent(r, slug, sec, t)} onactivity={(w) => waka.beat(`${r}/chapters/${slug}/${sec ?? "chapter"}.md`, w)} />
+              {/key}
               <div class="ex-toggle">
                 <button class="small" onclick={() => { showExercises = !showExercises; if (showExercises) showCode = false; }} aria-expanded={showExercises}>
                   {showExercises ? "Hide exercises" : "Show exercises"}
@@ -391,7 +448,7 @@
         {/if}
       </main>
       <aside class="viewer-slot" aria-label="Book viewer">
-        <BookViewer {session} slug={selected} />
+        <BookViewer {session} slug={selected} section={selectedSection} />
         <BuildLog lines={session.log} onclear={() => session.clearLog()} />
       </aside>
     </div>

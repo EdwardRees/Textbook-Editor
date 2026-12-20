@@ -1,15 +1,33 @@
 <script lang="ts">
-  import { moveChapter, movePart, type Part } from "./lib/bookModel.ts";
+  import { moveChapter, movePart, type Part, type Sections } from "./lib/bookModel.ts";
 
   interface Props {
     parts: Part[];
     titles: Record<string, string>;
+    /** chapter slug -> section names, in order */
+    sections: Sections;
     selected: string | null;
-    onselect: (slug: string) => void;
+    selectedSection: string | null;
+    onselect: (slug: string, section?: string | null) => void;
     onreorder: (parts: Part[]) => void;
     onnew: (title: string, partIndex: number) => void;
+    onnewsection: (slug: string, title: string) => void;
+    onmovesection: (slug: string, index: number, delta: -1 | 1) => void;
   }
-  let { parts, titles, selected, onselect, onreorder, onnew }: Props = $props();
+  let { parts, titles, sections, selected, selectedSection, onselect, onreorder, onnew, onnewsection, onmovesection }: Props = $props();
+
+  // section titles are cached under "<slug>/<name>"
+  const sectionTitle = (slug: string, name: string) => titles[`${slug}/${name}`] ?? name;
+  let addingSection: string | null = $state(null);
+  let sectionTitleText = $state("");
+  function submitSection(e: Event, slug: string) {
+    e.preventDefault();
+    const t = sectionTitleText.trim();
+    if (!t) return;
+    onnewsection(slug, t);
+    sectionTitleText = "";
+    addingSection = null;
+  }
 
   type Drag = { kind: "chapter"; part: number; index: number } | { kind: "part"; part: number };
   let drag: Drag | null = $state(null);
@@ -122,15 +140,47 @@
           {#if over && over.index === ci && over.part === pi && drag?.kind === "chapter"}<li class="indicator"></li>{/if}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <li
-            draggable="true"
-            class:sel={slug === selected}
             class:dragging={drag?.kind === "chapter" && drag.part === pi && drag.index === ci}
-            ondragstart={(e) => startChapter(e, pi, ci)}
-            ondragend={end}
             ondragover={(e) => overChapter(e, pi, ci)}
             ondrop={drop}
           >
-            <button class="chapter" onclick={() => onselect(slug)} title={slug}>{titles[slug] ?? slug}</button>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="chrow"
+              class:sel={slug === selected && !selectedSection}
+              draggable="true"
+              ondragstart={(e) => startChapter(e, pi, ci)}
+              ondragend={end}
+            >
+              <button class="chapter" onclick={() => onselect(slug, null)} title={slug}>{titles[slug] ?? slug}</button>
+            </div>
+            {#if sections[slug]?.length || slug === selected}
+              <ul class="sections" aria-label="Sections of {titles[slug] ?? slug}">
+                {#each sections[slug] ?? [] as name, si (name)}
+                  <li class:sel={slug === selected && name === selectedSection}>
+                    <button class="section" onclick={() => onselect(slug, name)} title="{name}.md">{sectionTitle(slug, name)}</button>
+                    <span class="mv">
+                      <button class="small" aria-label="Move section up" disabled={si === 0} onclick={() => onmovesection(slug, si, -1)}>&#9650;</button>
+                      <button class="small" aria-label="Move section down" disabled={si === (sections[slug]?.length ?? 0) - 1} onclick={() => onmovesection(slug, si, 1)}>&#9660;</button>
+                    </span>
+                  </li>
+                {/each}
+                {#if slug === selected}
+                  <li class="addsec">
+                    {#if addingSection === slug}
+                      <form onsubmit={(e) => submitSection(e, slug)}>
+                        <!-- svelte-ignore a11y_autofocus -->
+                        <input placeholder="Section title" bind:value={sectionTitleText} autofocus aria-label="New section title" />
+                        <button type="submit" class="small" disabled={!sectionTitleText.trim()}>Add</button>
+                        <button type="button" class="small" onclick={() => (addingSection = null)}>Cancel</button>
+                      </form>
+                    {:else}
+                      <button class="small" onclick={() => { addingSection = slug; sectionTitleText = ""; }}>+ New section</button>
+                    {/if}
+                  </li>
+                {/if}
+              </ul>
+            {/if}
           </li>
         {/each}
         {#if over && over.part === pi && over.index === part.chapters.length && drag?.kind === "chapter"}<li class="indicator"></li>{/if}

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { checkNewName, includeLine, languageOf, newFileTemplate, sortFiles } from "../app/src/lib/codeModel.ts";
 
 test("include line and language", () => {
-  assert.equal(includeLine("loops/range.py"), "{{#include ../code/loops/range.py}}");
+  assert.equal(includeLine("loops/range.py"), "{{#include ../../code/loops/range.py}}");
   assert.equal(languageOf("a.py"), "python");
   assert.equal(languageOf("README.MD"), "markdown");
   assert.equal(languageOf("data.csv"), "text");

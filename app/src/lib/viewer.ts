@@ -6,10 +6,14 @@ export const EDITIONS: Edition[] = ["student", "instructor"];
 export type ViewerMode = "single" | "split";
 export type ServerStatus = "stopped" | "starting" | "building" | "ready" | "error";
 
-/** URL of a chapter page on a running mdbook server. mdbook names pages after the .md file (build.ts writes <slug>.md). */
-export function chapterUrl(port: number, slug: string | null): string {
+/**
+ * URL of a chapter (or section) page on a running mdbook server. build.ts writes every chapter as <slug>/README.md
+ * (mdbook serves README.md as index.html) and its sections as <slug>/<name>.md.
+ */
+export function chapterUrl(port: number, slug: string | null, section: string | null = null): string {
   const base = `http://127.0.0.1:${port}/`;
-  return slug ? `${base}${encodeURIComponent(slug)}.html` : base;
+  if (!slug) return base;
+  return `${base}${encodeURIComponent(slug)}/${section ? encodeURIComponent(section) + ".html" : "index.html"}`;
 }
 
 export interface StatusEvent {

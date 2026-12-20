@@ -137,6 +137,7 @@ explanation; otherwise the defaults are stored silently.
 ```
 book.toml                  # mdbook config; textbook settings (parts/chapters order, leak_markers) in [textbook]; copied (minus [textbook]) into each edition
 chapters/<slug>/chapter.md # prose + markers
+chapters/<slug>/<name>.md  # optional sections of the chapter (listed in book.toml under [textbook.sections])
 chapters/<slug>/exercises/<exN>/{prompt.md,starter.py,solution.py,tests.py (optional)}
 code/                      # reusable snippets, copied to build/<edition>/code and build/<edition>/src/code (snippets/ works the same)
 build/student|instructor/  # generated mdbook projects (safe to delete)
@@ -174,30 +175,84 @@ mdBook tables and comments outside `[textbook]`, is kept as is; comments inside 
 Put reusable code in `code/` at the project root (subfolders are fine) and pull it into a chapter with mdBook's own include:
 
 ```
-{{#include ../code/loops/range.py}}      <- standard mdBook layout: code/ next to src/
-{{#include code/loops/range.py}}         <- also works
-{{#include ../code/loops/range.py:2:5}}  <- line ranges and anchors, as in mdBook
+{{#include ../../code/loops/range.py}}      <- from a chapter or section page (src/<slug>/...), the standard mdBook layout
+{{#include ../../code/loops/range.py:2:5}}  <- line ranges and anchors, as in mdBook
+{{#include ../code/loops/range.py}}         <- also works (a copy of code/ sits inside src/ too)
 ```
 
-Both forms resolve because each edition build gets a copy of `code/` beside `src/` and inside it. In the app, **Show code**
+Each edition build gets a copy of `code/` beside `src/` and inside it, so both depths resolve. In the app, **Show code**
 (under the chapter editor) lists the files, edits them with autosave, creates new ones, and has **Insert** (puts the include
 line at the chapter cursor) and **Copy include**. Validation warns when an include points at a missing file in `code/` or
 `snippets/`. The older `snippets/` folder is still copied the same way. Code files are copied as is into both editions, so keep
 solutions in exercises, not in `code/`. Not yet in the app: renaming and deleting code files (do that in Finder).
+
+## Sections and links between pages
+
+A chapter can have sections, which are extra Markdown files in the chapter's folder:
+
+```
+chapters/01/chapter.md          # the chapter text (its title is the first # heading)
+chapters/01/casting.md          # a section
+chapters/01/data_types.md       # another section
+```
+
+Their order is set in `book.toml` (file names without `.md`; directory order would not match the book order):
+
+```toml
+[textbook.sections]
+"01" = ["data_types", "casting"]
+```
+
+In the app, sections show indented under their chapter: click to edit, hover for the up/down arrows, and **+ New section**
+(under the open chapter) creates the file and the entry. Validation errors for a listed-but-missing file, and warns about a
+`.md` file in a chapter folder that is not listed. Sections are one level deep, and chapters without sections work as before.
+Exercises (`chapters/<slug>/exercises/`) belong to the chapter. A section can use `{{exercise ...}}` markers, `:::instructor`
+blocks and `{{#include}}` like a chapter, and both editions process them.
+
+**Built layout:** every chapter is a folder in the generated mdBook, the same layout as a typical mdBook `src/`:
+
+```
+build/<edition>/src/01/README.md        <- chapters/01/chapter.md
+build/<edition>/src/01/casting.md       <- chapters/01/casting.md
+```
+
+So these links work, from a chapter or section page:
+
+```markdown
+[next section](./casting.md)                    <- a page of the same chapter
+[the chapter](./README.md)                      <- the chapter's own page
+[another chapter](../02/README.md)              <- chapter folders are named after the chapter slug
+[a heading there](../02/README.md#loops)
+```
+
+mdBook serves `README.md` as `index.html` but would turn a link to `README.md` into a dead `README.html`; the build rewrites
+`README.md` link targets (outside code fences, not for web URLs) to `index.md` so they work. Use the chapter's folder name
+under `chapters/` as the slug in the link. (This replaces the earlier flat layout, where a chapter was `build/<edition>/src/<slug>.md`
+and was linked as `<slug>.md`.)
 
 ## Importing an existing mdBook project
 
 Open a folder that has a standard mdBook layout (`book.toml` plus `src/SUMMARY.md` and chapter files) and no chapters set
 up yet, and the app offers **Import chapters**. The same thing from the terminal: `textbook import <dir> [--dry-run]`.
 
-- Each linked chapter file is copied to `chapters/<slug>/chapter.md` (slug from the file path, e.g. `guide/install.md` ->
-  `guide-install`); `# Part` headings become parts, and prefix/suffix chapters become untitled parts.
-- A chapter file with no `# Heading` gets its SUMMARY title as one.
+- Each top-level SUMMARY entry is a chapter, copied to `chapters/<slug>/chapter.md`. A chapter file named `README.md` in a
+  folder takes the folder's name (`src/01/README.md` -> `01`, `src/exercise_solutions/README.md` -> `exercise_solutions`);
+  other files use their path (`guide/install.md` -> `guide-install`).
+- Entries nested under a chapter become its sections, in SUMMARY order, as `chapters/<slug>/<name>.md`. Pages beside the
+  chapter file keep their file name (`01/casting.md` -> `casting`, so `./casting.md` links keep working); deeper pages are
+  named after their path (`01/exercises/01/README.md` -> `exercises-01`). Everything nested deeper than one level is flattened
+  into the chapter's section list.
+- `# Part` headings become parts, and prefix/suffix chapters become untitled parts. A chapter file with no `# Heading` gets its
+  SUMMARY title as one. A draft chapter (`[Title]()`) that has real pages below it becomes a title-only chapter.
+- Relative links in pages that moved are rewritten to the new location (links inside code fences, to web URLs, or to pages
+  that are not in SUMMARY.md are left alone).
 - `src/` is not modified and existing chapter folders are never overwritten. A missing `book.toml` is created.
-- Nested sub-chapters are flattened into their part, and draft (`[Title]()`), external and missing entries are skipped; the
-  app shows how many notes there are, and the CLI prints them as warnings.
-- Not handled: images or other assets in `src/` and relative links between chapters are not rewritten, so check those
-  after importing.
+- Skipped, with one summarising warning: draft entries with no file yet (`[Title]()`), external and missing links.
+- Not handled: images or other assets in `src/`, and include paths other than `code/` ones.
+
+To redo an earlier import (for example one made before sections existed), use `textbook import <dir> --replace`: the existing
+`chapters/` folder is first moved to `chapters.bak-<time>/` and `[textbook]` parts and sections are rewritten (leak markers
+and the rest of `book.toml` stay). Chapter edits made since the first import are in the backup folder, not in the new import.
 
 ## Themes
 

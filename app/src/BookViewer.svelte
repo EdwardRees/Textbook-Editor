@@ -2,8 +2,8 @@
   import type { ViewerSession } from "./lib/session.svelte.ts";
   import { chapterUrl, EDITIONS, type Edition } from "./lib/viewer.ts";
 
-  interface Props { session: ViewerSession; slug: string | null; }
-  let { session, slug }: Props = $props();
+  interface Props { session: ViewerSession; slug: string | null; section?: string | null; }
+  let { session, slug, section = null }: Props = $props();
 
   const label = (e: Edition) => (e === "student" ? "Student" : "Instructor");
   const badge: Record<string, string> = {
@@ -13,7 +13,7 @@
   // Page shown in a pane: only once the server has a port and is not stopped.
   const url = (e: Edition) => {
     const port = session.ports[e];
-    return port && session.status[e] !== "stopped" && session.status[e] !== "starting" ? chapterUrl(port, slug) : null;
+    return port && session.status[e] !== "stopped" && session.status[e] !== "starting" ? chapterUrl(port, slug, section) : null;
   };
   let reload = $state(0);
   const preview = () => { reload++; };
@@ -32,7 +32,7 @@
         {/each}
       </div>
     {/if}
-    <button onclick={preview} disabled={!slug} title="Reload the viewer at the selected chapter">Preview this chapter</button>
+    <button onclick={preview} disabled={!slug} title="Reload the viewer at the selected page">Preview this page</button>
     <button onclick={() => session.refresh().catch(session.fail)} title="Regenerate edition sources and reload">Refresh</button>
     <span class="spacer"></span>
     <button onclick={() => session.setFullWidth(!s.fullWidthViewer)} title="Toggle full-width viewer">

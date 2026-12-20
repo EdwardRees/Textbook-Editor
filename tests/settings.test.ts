@@ -163,3 +163,12 @@ test("global settings: theme must be a known id", () => {
   assert.equal(parseGlobalSettings({ theme: "not-a-theme" }).theme, "system");
   assert.equal(parseGlobalSettings({ theme: 5 }).theme, "system");
 });
+
+test("jumpTarget: chapter, section, exercise, unknown", () => {
+  const slugs = ["01", "ch02"];
+  assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/01/chapter.md" }, slugs), { slug: "01" });
+  assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/01/casting.md" }, slugs), { slug: "01", section: "casting" });
+  assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/01" }, slugs), { slug: "01" });
+  assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/ch02/exercises/ex1" }, slugs), { slug: "ch02", exercise: "ex1" });
+  assert.equal(jumpTarget({ level: "error", message: "", file: "chapters/zzz/a.md" }, slugs), null);
+});

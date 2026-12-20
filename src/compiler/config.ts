@@ -17,6 +17,10 @@ import type { BookConfig, Chapter } from "./types.ts";
  *   chapters = ["ch01-intro", "ch02-loops"]
  *
  *   # or just a flat `chapters = [...]` under [textbook] (one untitled part)
+ *
+ *   # optional subsections: chapters/<slug>/<name>.md, listed in order per chapter
+ *   [textbook.sections]
+ *   "01" = ["casting", "data_types"]
  */
 export function loadConfig(root: string): BookConfig {
   const file = path.join(root, "book.toml");
@@ -29,11 +33,34 @@ export function loadConfig(root: string): BookConfig {
         chapters: (p.chapters ?? []).map(String),
       }))
     : [{ chapters: (tb.chapters ?? []).map(String) }];
+  const sections: Record<string, string[]> = {};
+  if (tb.sections && typeof tb.sections === "object" && !Array.isArray(tb.sections)) {
+    for (const [slug, list] of Object.entries(tb.sections)) {
+      if (Array.isArray(list) && list.length) sections[slug] = list.map(String);
+    }
+  }
   return {
     title: String(doc.book?.title ?? "Untitled Book"),
     parts,
     leakMarkers: (tb.leak_markers ?? []).map(String),
+    sections,
   };
+}
+
+/** Section file names: plain file stems (no folders), never the names the build uses for the chapter itself. */
+export const RESERVED_SECTION_NAMES = ["chapter", "readme", "index", "summary"];
+export function isValidSectionName(name: string): boolean {
+  return /^[A-Za-z0-9][\w.-]*$/.test(name) && !/\.md$/i.test(name) && !RESERVED_SECTION_NAMES.includes(name.toLowerCase());
+}
+
+/** A section of a chapter: chapters/<slug>/<name>.md. `slug` of the result is the section name. */
+export function loadSection(root: string, slug: string, name: string): Chapter | null {
+  const dir = path.join(root, "chapters", slug);
+  const file = path.join(dir, `${name}.md`);
+  if (!isValidSectionName(name) || !fs.existsSync(file)) return null;
+  const source = fs.readFileSync(file, "utf8");
+  const m = source.match(/^#\s+(.+)$/m);
+  return { slug: name, dir, source, title: m ? m[1].trim() : name };
 }
 
 /**

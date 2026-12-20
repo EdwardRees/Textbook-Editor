@@ -1,5 +1,5 @@
 export * from "./types.ts";
-export { loadConfig, loadChapter } from "./config.ts";
+export { loadConfig, loadChapter, loadSection, isValidSectionName } from "./config.ts";
 export { processChapter } from "./edition.ts";
 export { loadExercise, renderExercise, resolveExerciseDir } from "./exercises.ts";
 export { build, validate } from "./build.ts";

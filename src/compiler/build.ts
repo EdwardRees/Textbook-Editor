@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { loadChapter, loadConfig, stripTextbook } from "./config.ts";
+import { isValidSectionName, loadChapter, loadConfig, loadSection, stripTextbook } from "./config.ts";
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
+import { fixReadmeLinks } from "./links.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
 
 export interface BuildOptions {
@@ -64,14 +65,28 @@ export const CODE_DIRS = ["code", "snippets"];
 
 /**
  * Project file an `{{#include <href>}}` points at, when it targets a code folder; null for anything else.
- * Chapters are built into build/<edition>/src/, with the code folders copied both to src/<dir> and to ../<dir>,
- * so `code/x.py` and `../code/x.py` are the same file.
+ * `outRel` is where the including page ends up inside build/<edition>/ (e.g. `src/01/casting.md`), because includes are
+ * relative to that page. The code folders are copied to build/<edition>/<dir> and build/<edition>/src/<dir>, so
+ * `../code/x.py` (flat chapter), `../../code/x.py` (chapter in a folder) and `code/x.py` all resolve.
  */
-export function includeTarget(root: string, href: string): string | null {
-  const file = href.split(":")[0].trim().replace(/^\.\.\//, "").replace(/^\.\//, "");
-  const [dir, ...rest] = file.split("/");
-  if (!CODE_DIRS.includes(dir) || !rest.length || rest.includes("..")) return null;
+export function includeTarget(root: string, href: string, outRel: string): string | null {
+  const file = href.split(":")[0].trim();
+  if (!file) return null;
+  const abs = path.posix.normalize(path.posix.join(path.posix.dirname(outRel), file));
+  if (abs.startsWith("..")) return null;
+  const rel = abs.startsWith("src/") ? abs.slice(4) : abs;
+  const [dir, ...rest] = rel.split("/");
+  if (!CODE_DIRS.includes(dir) || !rest.length) return null;
   return path.join(root, dir, ...rest);
+}
+
+/**
+ * Where a chapter or section page is written inside build/<edition>/. Every chapter is a folder: the chapter text is
+ * src/<slug>/README.md and its sections sit beside it. That mirrors the usual mdBook layout, so links such as
+ * `./casting.md`, `../other-chapter/README.md` and includes such as `../../code/x.py` keep working.
+ */
+export function outRelPath(slug: string, section: string | null): string {
+  return `src/${slug}/${section ? `${section}.md` : "README.md"}`;
 }
 
 /** Chapter folders whose name matches an `{{exercise <prefix>/...}}` prefix (same rule as resolveExerciseDir). */
@@ -121,29 +136,65 @@ export function validate(root: string): Issue[] {
       issues.push({ level: "error", file: `chapters/${slug}`, message: `chapter "${slug}" listed in book.toml has no chapters/${slug}/chapter.md` });
       continue;
     }
+    const sections = cfg.sections[slug] ?? [];
+    if (CODE_DIRS.includes(slug)) {
+      issues.push({ level: "error", file: `chapters/${slug}`, message: `chapter name "${slug}" is reserved (it would collide with the ${slug}/ folder in the build); rename the folder` });
+    }
     // dry-run student processing to collect reference errors; ambiguous prefixes are errors when actually used
-    const file = `chapters/${slug}/chapter.md`;
-    const ambiguous: string[] = [];
-    const res = processChapter(
-      ch.source,
-      "student",
-      (r) => {
-        const prefix = r.split("/")[0];
-        if (prefix && prefixMatches(onDisk, prefix).length > 1 && !ambiguous.includes(r)) ambiguous.push(r);
-        return loadExercise(root, r);
-      },
-      file,
-    );
-    issues.push(...res.issues);
-    for (const r of ambiguous) {
-      issues.push({ level: "error", file, message: `exercise reference "${r}" is ambiguous: ${prefixMatches(onDisk, r.split("/")[0]).join(", ")} all match` });
-    }
-    for (const m of ch.source.matchAll(/\{\{#(?:include|rustdoc_include|playground)\s+([^}\s]+)\s*\}\}/g)) {
-      const target = includeTarget(root, m[1]);
-      if (target && !fs.existsSync(target)) {
-        issues.push({ level: "warning", file, message: `{{#include ${m[1]}}} points to ${path.relative(root, target)}, which does not exist` });
+    const checkPage = (file: string, source: string, outRel: string) => {
+      const ambiguous: string[] = [];
+      const res = processChapter(
+        source,
+        "student",
+        (r) => {
+          const prefix = r.split("/")[0];
+          if (prefix && prefixMatches(onDisk, prefix).length > 1 && !ambiguous.includes(r)) ambiguous.push(r);
+          return loadExercise(root, r);
+        },
+        file,
+      );
+      issues.push(...res.issues);
+      for (const r of ambiguous) {
+        issues.push({ level: "error", file, message: `exercise reference "${r}" is ambiguous: ${prefixMatches(onDisk, r.split("/")[0]).join(", ")} all match` });
       }
+      for (const m of source.matchAll(/\{\{#(?:include|rustdoc_include|playground)\s+([^}\s]+)\s*\}\}/g)) {
+        const target = includeTarget(root, m[1], outRel);
+        if (target && !fs.existsSync(target)) {
+          issues.push({ level: "warning", file, message: `{{#include ${m[1]}}} points to ${path.relative(root, target)}, which does not exist` });
+        }
+      }
+    };
+    checkPage(`chapters/${slug}/chapter.md`, ch.source, outRelPath(slug, null));
+
+    // sections: chapters/<slug>/<name>.md, listed in order under [textbook.sections]
+    const seenSections = new Set<string>();
+    for (const name of sections) {
+      const rel = `chapters/${slug}/${name}.md`;
+      if (!isValidSectionName(name)) {
+        issues.push({ level: "error", file: `chapters/${slug}`, message: `section name "${name}" of chapter "${slug}" is not allowed (use a plain file name without folders, not chapter/readme/index/summary)` });
+        continue;
+      }
+      if (seenSections.has(name)) {
+        issues.push({ level: "error", file: rel, message: `section "${name}" is listed more than once for chapter "${slug}"` });
+        continue;
+      }
+      seenSections.add(name);
+      const sec = loadSection(root, slug, name);
+      if (!sec) {
+        issues.push({ level: "error", file: rel, message: `section "${name}" listed for chapter "${slug}" has no ${rel}` });
+        continue;
+      }
+      checkPage(rel, sec.source, outRelPath(slug, name));
     }
+    try {
+      for (const f of fs.readdirSync(ch.dir, { withFileTypes: true })) {
+        if (!f.isFile() || !/\.md$/i.test(f.name) || f.name === "chapter.md") continue;
+        const name = f.name.replace(/\.md$/i, "");
+        if (!seenSections.has(name)) {
+          issues.push({ level: "warning", file: `chapters/${slug}/${f.name}`, message: `${f.name} in chapter "${slug}" is not listed under [textbook.sections] in book.toml, so it is not built` });
+        }
+      }
+    } catch { /* unreadable chapter folder: reported elsewhere */ }
     const exDir = path.join(ch.dir, "exercises");
     if (fs.existsSync(exDir)) {
       for (const d of fs.readdirSync(exDir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
@@ -154,6 +205,9 @@ export function validate(root: string): Issue[] {
         if (!has("starter.py")) issues.push({ level: "warning", file: rel, message: "missing starter.py" });
       }
     }
+  }
+  for (const slug of Object.keys(cfg.sections)) {
+    if (!seenSlugs.has(slug)) issues.push({ level: "warning", message: `[textbook.sections] has an entry for "${slug}", which is not a listed chapter` });
   }
   return issues;
 }
@@ -191,18 +245,38 @@ export function build(opts: BuildOptions): BuildResult {
       }
     }
 
-    const generated = new Set<string>(["SUMMARY.md"]);
+    const generated = new Set<string>(["SUMMARY.md"]); // top-level names in src/ that belong to the build (one folder per chapter)
+    const built = new Set<string>(); // chapters already written (a chapter listed twice is only built once)
     const summary: string[] = ["# Summary", ""];
+    const render = (source: string, file: string) => {
+      const res = processChapter(source, edition, (r) => loadExercise(root, r), file);
+      return { ...res, text: fixReadmeLinks(res.text) };
+    };
     for (const part of cfg.parts) {
       if (part.title) summary.push(`# ${part.title}`, "");
       for (const slug of part.chapters) {
-        if (generated.has(`${slug}.md`)) continue; // listed twice (validate reports it)
+        if (built.has(slug)) continue; // listed twice (validate reports it)
+        built.add(slug);
         const ch = loadChapter(root, slug)!;
-        const res = processChapter(ch.source, edition, (r) => loadExercise(root, r), `chapters/${slug}/chapter.md`);
+        const sections = cfg.sections[slug] ?? [];
+        const res = render(ch.source, `chapters/${slug}/chapter.md`);
         issues.push(...res.issues);
-        writeIfChanged(path.join(src, `${slug}.md`), res.text);
-        generated.add(`${slug}.md`);
-        summary.push(`- [${ch.title}](${slug}.md)`);
+        const dir = path.join(src, slug);
+        fs.mkdirSync(dir, { recursive: true });
+        const files = new Set<string>(["README.md"]);
+        writeIfChanged(path.join(dir, "README.md"), res.text);
+        summary.push(`- [${ch.title}](${slug}/README.md)`);
+        for (const name of sections) {
+          if (files.has(`${name}.md`)) continue;
+          const sec = loadSection(root, slug, name)!;
+          const sres = render(sec.source, `chapters/${slug}/${name}.md`);
+          issues.push(...sres.issues);
+          writeIfChanged(path.join(dir, `${name}.md`), sres.text);
+          files.add(`${name}.md`);
+          summary.push(`  - [${sec.title}](${slug}/${name}.md)`);
+        }
+        generated.add(slug);
+        for (const e of fs.readdirSync(dir)) if (!files.has(e)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
       }
       summary.push("");
     }

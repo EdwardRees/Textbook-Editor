@@ -2,7 +2,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { exists, mkdir, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { join } from "@tauri-apps/api/path";
-import { extractTitle, newChapterMarkdown } from "./bookModel.ts";
+import { extractTitle, newChapterMarkdown, newSectionName } from "./bookModel.ts";
 import { CODE_DIR, sortFiles } from "./codeModel.ts";
 
 const LAST_KEY = "textbook-editor:last-project";
@@ -77,6 +77,40 @@ export async function createChapter(root: string, slug: string, title: string): 
   const text = newChapterMarkdown(title);
   await writeTextFile(await join(dir, "chapter.md"), text);
   return text;
+}
+
+// ---- sections: chapters/<slug>/<name>.md ----------------------------------------------------------
+const sectionFile = (root: string, slug: string, name: string) => join(root, "chapters", slug, `${name}.md`);
+
+export async function readSection(root: string, slug: string, name: string): Promise<string | null> {
+  const f = await sectionFile(root, slug, name);
+  return (await exists(f)) ? readTextFile(f) : null;
+}
+
+export async function writeSection(root: string, slug: string, name: string, text: string): Promise<void> {
+  await writeTextFile(await sectionFile(root, slug, name), text);
+}
+
+/** Creates chapters/<slug>/<name>.md for a new section titled `title` without overwriting any existing file. */
+export async function createSection(root: string, slug: string, title: string, taken: string[]): Promise<{ name: string; text: string }> {
+  const used = [...taken];
+  let name = newSectionName(title, used);
+  while (await exists(await sectionFile(root, slug, name))) {
+    used.push(name);
+    name = newSectionName(title, used);
+  }
+  const text = newChapterMarkdown(title);
+  await writeTextFile(await sectionFile(root, slug, name), text);
+  return { name, text };
+}
+
+export async function sectionTitle(root: string, slug: string, name: string): Promise<string> {
+  try {
+    const t = await readSection(root, slug, name);
+    return t == null ? name : extractTitle(t, name);
+  } catch {
+    return name;
+  }
 }
 
 export async function chapterTitle(root: string, slug: string): Promise<string> {
