@@ -37,6 +37,13 @@ code { background: var(--panel); padding: 1px 4px; border-radius: 4px; }
 .chapters li { border-radius: 6px; }
 .chrow.sel, .sections li.sel { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 6px; }
 .chrow { border-radius: 6px; }
+.chrow { display: flex; align-items: center; }
+button.rm { background: none; border: none; color: var(--muted); padding: 2px 6px; font-size: 11px; visibility: hidden; }
+.chrow:hover button.rm, .chrow:focus-within button.rm, .sections li:hover button.rm, button.rm:focus-visible { visibility: visible; }
+.sections .mv button.rm { visibility: visible; }
+.rmmenu { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px; margin: 2px 0 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
+.rmrow { display: block !important; }
+button.danger { color: var(--err); border-color: var(--err); }
 .head-actions { display: inline-flex; gap: 4px; }
 button.draft { font-style: italic; color: var(--muted); }
 button.draft::before { content: "+ "; font-style: normal; opacity: 0.7; }

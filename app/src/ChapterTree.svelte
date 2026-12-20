@@ -15,9 +15,11 @@
     onnew: (title: string, partIndex: number, outline: boolean) => void;
     onnewsection: (slug: string, title: string, outline: boolean) => void;
     onoutline: () => void;
+    /** entry = take it out of the book (file stays); delete = also delete its file; undo = back to an outline-only entry */
+    onremove: (slug: string, section: string | null, mode: "entry" | "delete" | "undo") => void;
     onmovesection: (slug: string, index: number, delta: -1 | 1) => void;
   }
-  let { parts, titles, sections, drafts, selected, selectedSection, onselect, onreorder, onnew, onnewsection, onmovesection, onoutline }: Props = $props();
+  let { parts, titles, sections, drafts, selected, selectedSection, onselect, onreorder, onnew, onnewsection, onmovesection, onoutline, onremove }: Props = $props();
 
   // section titles are cached under "<slug>/<name>"
   const chapterLabel = (slug: string) => drafts[slug] ?? titles[slug] ?? slug;
@@ -25,6 +27,15 @@
   let addingSection: string | null = $state(null);
   let sectionTitleText = $state("");
   let sectionOutline = $state(false);
+  /** which row's remove menu is open: a chapter (name null) or a section */
+  let removing: { slug: string; name: string | null } | null = $state(null);
+  const isRemoving = (slug: string, name: string | null) => removing?.slug === slug && removing?.name === name;
+  function remove(mode: "entry" | "delete" | "undo") {
+    if (!removing) return;
+    const { slug, name } = removing;
+    removing = null;
+    onremove(slug, name, mode);
+  }
   function submitSection(e: Event, slug: string) {
     e.preventDefault();
     const t = sectionTitleText.trim();
@@ -105,6 +116,19 @@
   }
 </script>
 
+{#snippet rmmenu(key: string, canDelete: boolean)}
+    <div class="rmmenu" role="group" aria-label="Remove {key}">
+      {#if key in drafts}
+        <button class="small" onclick={() => remove("entry")}>Remove from outline</button>
+      {:else}
+        <button class="small" onclick={() => remove("undo")} title="Delete the page if it is still just its heading, and keep the outline entry">Back to outline</button>
+        <button class="small" onclick={() => remove("entry")} title="Take it out of the book; the file stays on disk">Remove from book</button>
+        {#if canDelete}<button class="small danger" onclick={() => remove("delete")} title="Deletes the file for good">Delete file</button>{/if}
+      {/if}
+      <button class="small" onclick={() => (removing = null)}>Cancel</button>
+    </div>
+  {/snippet}
+
 <nav class="tree" aria-label="Chapters">
   <div class="tree-head">
     <span>Chapters</span>
@@ -163,7 +187,9 @@
               ondragend={end}
             >
               <button class="chapter" class:draft={slug in drafts} onclick={() => onselect(slug, null)} title={slug in drafts ? "Outline only: click to start writing" : slug}>{chapterLabel(slug)}</button>
+              <button class="rm" aria-label="Remove {chapterLabel(slug)}" title="Remove" onclick={() => (removing = isRemoving(slug, null) ? null : { slug, name: null })}>&#10005;</button>
             </div>
+            {#if isRemoving(slug, null)}{@render rmmenu(slug, false)}{/if}
             {#if sections[slug]?.length || slug === selected}
               <ul class="sections" aria-label="Sections of {chapterLabel(slug)}">
                 {#each sections[slug] ?? [] as name, si (name)}
@@ -172,8 +198,10 @@
                     <span class="mv">
                       <button class="small" aria-label="Move section up" disabled={si === 0} onclick={() => onmovesection(slug, si, -1)}>&#9650;</button>
                       <button class="small" aria-label="Move section down" disabled={si === (sections[slug]?.length ?? 0) - 1} onclick={() => onmovesection(slug, si, 1)}>&#9660;</button>
+                      <button class="small rm" aria-label="Remove {sectionLabel(slug, name)}" title="Remove" onclick={() => (removing = isRemoving(slug, name) ? null : { slug, name })}>&#10005;</button>
                     </span>
                   </li>
+                  {#if isRemoving(slug, name)}<li class="rmrow">{@render rmmenu(sectionKey(slug, name), true)}</li>{/if}
                 {/each}
                 {#if slug === selected}
                   <li class="addsec">

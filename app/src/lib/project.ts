@@ -1,6 +1,6 @@
 // Thin wrappers over the Tauri dialog + fs plugins.
 import { open } from "@tauri-apps/plugin-dialog";
-import { exists, mkdir, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { exists, mkdir, readDir, readTextFile, remove, writeTextFile } from "@tauri-apps/plugin-fs";
 import { join } from "@tauri-apps/api/path";
 import { extractTitle, newChapterMarkdown, newSectionName, type Drafts } from "./bookModel.ts";
 import { CODE_DIR, sortFiles } from "./codeModel.ts";
@@ -124,6 +124,12 @@ export async function startPage(root: string, slug: string, section: string | nu
   const text = newChapterMarkdown(title);
   await writeTextFile(f, text);
   return text;
+}
+
+/** Deletes one page file (chapters/<slug>/chapter.md or <section>.md). Missing is fine. Folders are never removed. */
+export async function deletePage(root: string, slug: string, section: string | null): Promise<void> {
+  const f = await (section ? sectionFile(root, slug, section) : chapterFile(root, slug));
+  if (await exists(f)) await remove(f);
 }
 
 /** Keeps only the drafts whose page file is still missing (an entry whose file exists is stale and is dropped). */

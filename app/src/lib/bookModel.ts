@@ -269,3 +269,28 @@ export function renderSummary(
   }
   return out.join("\n");
 }
+
+// ---- removing entries -----------------------------------------------------------------------------
+const without = <T>(o: Record<string, T>, ...keys: string[]): Record<string, T> =>
+  Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+
+/** Takes a section out of its chapter's list and out of the drafts. Files are not touched here. */
+export function removeSection(sections: Sections, drafts: Drafts, slug: string, name: string): { sections: Sections; drafts: Drafts } {
+  const rest = (sections[slug] ?? []).filter((n) => n !== name);
+  return { sections: rest.length ? { ...sections, [slug]: rest } : without(sections, slug), drafts: without(drafts, sectionKey(slug, name)) };
+}
+
+/** Takes a chapter (and its section list and draft entries) out of the book. Files are not touched here. */
+export function removeChapter(parts: Part[], sections: Sections, drafts: Drafts, slug: string): { parts: Part[]; sections: Sections; drafts: Drafts } {
+  const keys = [slug, ...(sections[slug] ?? []).map((n) => sectionKey(slug, n))];
+  return {
+    parts: parts.map((p) => ({ ...p, chapters: p.chapters.filter((c) => c !== slug) })),
+    sections: without(sections, slug),
+    drafts: without(drafts, ...keys),
+  };
+}
+
+/** True when a page is only the `# Title` heading the app created (so undoing it back to an outline entry loses nothing). */
+export function isStubPage(text: string, title: string): boolean {
+  return text.trim() === "" || text.trim() === `# ${title}`.trim();
+}

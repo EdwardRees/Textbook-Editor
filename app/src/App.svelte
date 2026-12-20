@@ -21,11 +21,11 @@
   import { ViewerSession } from "./lib/session.svelte.ts";
   import {
     parseParts, parseSections, parseDrafts, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, addSection, moveSection,
-    allSlugs, slugify, uniqueSlug, extractTitle, renderSummary, sectionKey, newSectionName, type Part, type Sections, type Drafts,
+    allSlugs, slugify, uniqueSlug, extractTitle, renderSummary, sectionKey, newSectionName, removeSection, removeChapter, isStubPage, type Part, type Sections, type Drafts,
   } from "./lib/bookModel.ts";
   import {
     pickProjectFolder, checkAccess, getLastProject, setLastProject, readBook, writeBook, readChapter, writeChapter,
-    createChapter, chapterTitle, readSection, writeSection, createSection, sectionTitle, startPage, liveDrafts,
+    createChapter, chapterTitle, readSection, writeSection, createSection, sectionTitle, startPage, liveDrafts, deletePage,
   } from "./lib/project.ts";
 
   let root: string | null = $state(null);
@@ -276,6 +276,57 @@
     }
   }
 
+  /**
+   * Removes a chapter (section = null) or section.
+   *  entry  - out of the outline/book; its file, if any, stays on disk
+   *  delete - also deletes the section's file (chapters are never deleted from disk here)
+   *  undo   - back to an outline-only entry: the page is deleted only while it is still just its heading
+   */
+  async function removeEntry(slug: string, section: string | null, mode: "entry" | "delete" | "undo") {
+    error = "";
+    const r = root!;
+    const key = section ? sectionKey(slug, section) : slug;
+    try {
+      if (!(await flushEditors())) return;
+      const isDraft = key in drafts;
+      if (mode === "undo" && !isDraft) {
+        const text = section ? await readSection(r, slug, section) : await readChapter(r, slug);
+        const title = titles[key] ?? drafts[key] ?? section ?? slug;
+        if (text != null && !isStubPage(text, title)) {
+          error = `"${title}" has text in it, so it can't go back to an outline entry without losing that text. Use "Remove from book" to keep the file, or "Delete file".`;
+          return;
+        }
+        if (!section && (sections[slug]?.length ?? 0) > 0) {
+          error = `"${title}" still has sections; remove or move them first.`;
+          return;
+        }
+      }
+      const open = selected === slug && (!section || selectedSection === section);
+      if (open || (!section && selected === slug)) {
+        selectToken++; // the page is going away: close the editor first so it cannot save the file back
+        selected = null;
+        selectedSection = null;
+        content = null;
+      }
+      if (mode === "undo") {
+        const title = titles[key] ?? drafts[key] ?? section ?? slug;
+        if (!isDraft) await deletePage(r, slug, section);
+        await persist(parts, sections, { ...drafts, [key]: title });
+        return;
+      }
+      if (mode === "delete" && section && !isDraft) await deletePage(r, slug, section);
+      if (section) {
+        const next = removeSection(sections, drafts, slug, section);
+        await persist(parts, next.sections, next.drafts);
+      } else {
+        const next = removeChapter(parts, sections, drafts, slug);
+        await persist(next.parts, next.sections, next.drafts);
+      }
+    } catch (e) {
+      error = `Could not remove: ${e}`;
+    }
+  }
+
   async function moveSectionBy(slug: string, index: number, delta: -1 | 1) {
     try {
       await persist(parts, moveSection(sections, slug, index, delta));
@@ -432,7 +483,7 @@
   {:else}
     <div class="body" class:full={session.settings.fullWidthViewer} class:wide={!session.settings.fullWidthViewer && session.settings.viewerMode === "split"}>
       <aside class="sidebar">
-        <ChapterTree {parts} {titles} {sections} {drafts} {selected} {selectedSection} onselect={select} onreorder={reorder} onnew={newChapter} onnewsection={newSection} onmovesection={moveSectionBy} onoutline={() => (showOutline = !showOutline)} />
+        <ChapterTree {parts} {titles} {sections} {drafts} {selected} {selectedSection} onselect={select} onreorder={reorder} onnew={newChapter} onnewsection={newSection} onmovesection={moveSectionBy} onoutline={() => (showOutline = !showOutline)} onremove={removeEntry} />
       </aside>
       <main class="center">
         {#if selected && content !== null}

@@ -7,7 +7,7 @@ const parse = (t: string): any => JSON.parse(JSON.stringify(parseToml(t)));
 import {
   setLeakMarkers,
   parseParts, parseSections, parseTitle, serializeParts, addSection, moveSection, newSectionName, isValidSectionName, moveChapter, movePart, slugify, uniqueSlug,
-  addChapter, extractTitle, newChapterMarkdown, parseDrafts, renderSummary,
+  addChapter, extractTitle, newChapterMarkdown, parseDrafts, renderSummary, removeSection, removeChapter, isStubPage,
 } from "../app/src/lib/bookModel.ts";
 
 const SRC = `# keep me
@@ -181,4 +181,27 @@ test("renderSummary: parts, nested sections, drafts as [Title]()", () => {
     text,
     "# Summary\n\n# Part I\n\n- [Variables](01/README.md)\n  - [Casting](01/casting.md)\n  - [Loops]()\n- [Boolean Algebra]()\n",
   );
+});
+
+test("removeSection / removeChapter drop list entries and drafts, not other chapters", () => {
+  const sections = { "01": ["casting", "loops"], "02": ["x"] };
+  const drafts = { "01/loops": "Loops", "boolean-algebra": "Boolean Algebra", "02/x": "X" };
+  const a = removeSection(sections, drafts, "01", "loops");
+  assert.deepEqual(a.sections, { "01": ["casting"], "02": ["x"] });
+  assert.deepEqual(a.drafts, { "boolean-algebra": "Boolean Algebra", "02/x": "X" });
+  const b = removeSection({ "02": ["x"] }, drafts, "02", "x");
+  assert.deepEqual(b.sections, {}); // an emptied list is dropped
+  const parts = [{ chapters: ["01", "boolean-algebra"] }, { title: "B", chapters: ["02"] }];
+  const c = removeChapter(parts, sections, drafts, "01");
+  assert.deepEqual(c.parts, [{ chapters: ["boolean-algebra"] }, { title: "B", chapters: ["02"] }]);
+  assert.deepEqual(c.sections, { "02": ["x"] });
+  assert.deepEqual(c.drafts, { "boolean-algebra": "Boolean Algebra", "02/x": "X" });
+  assert.deepEqual(removeChapter(parts, sections, drafts, "boolean-algebra").drafts, { "01/loops": "Loops", "02/x": "X" });
+});
+
+test("isStubPage: only an untouched heading counts as empty", () => {
+  assert.ok(isStubPage("# Boolean Algebra\n\n", "Boolean Algebra"));
+  assert.ok(isStubPage("", "X"));
+  assert.ok(!isStubPage("# Boolean Algebra\n\nAND, OR\n", "Boolean Algebra"));
+  assert.ok(!isStubPage("# Other\n", "Boolean Algebra"));
 });
