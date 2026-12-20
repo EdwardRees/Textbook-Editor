@@ -41,14 +41,19 @@ test("tool paths round trip through storage; corrupt storage falls back", () => 
 });
 
 test("global settings: defaults, clamping, unknown keys, newer version", () => {
-  assert.deepEqual(parseGlobalSettings(null), { previewOnSave: true, keepWarm: false, timeoutSecs: 10 });
-  assert.deepEqual(parseGlobalSettings({ previewOnSave: false, keepWarm: "x", timeoutSecs: 9999, zzz: 1 }), { previewOnSave: false, keepWarm: false, timeoutSecs: 600 });
+  assert.deepEqual(parseGlobalSettings(null), { previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "" });
+  assert.deepEqual(parseGlobalSettings({ previewOnSave: false, keepWarm: "x", timeoutSecs: 9999, zzz: 1 }), { previewOnSave: false, keepWarm: false, timeoutSecs: 600, wakatime: false, wakatimeHideNames: false, wakatimePath: "" });
   assert.deepEqual(parseGlobalSettings({ timeoutSecs: -3 }).timeoutSecs, 10);
   assert.equal(parseGlobalSettings({ version: 99, previewOnSave: false }).previewOnSave, true);
   assert.equal(clampTimeout("5"), 10);
   const kv = fakeKV();
-  saveGlobalSettings({ previewOnSave: false, keepWarm: true, timeoutSecs: 20 }, kv);
-  assert.deepEqual(loadGlobalSettings(kv), { previewOnSave: false, keepWarm: true, timeoutSecs: 20 });
+  const full = { previewOnSave: false, keepWarm: true, timeoutSecs: 20, wakatime: true, wakatimeHideNames: true, wakatimePath: "/x" };
+  saveGlobalSettings(full, kv);
+  assert.deepEqual(loadGlobalSettings(kv), full);
+  // settings stored before the WakaTime options existed still load, with those options off
+  kv.data[GLOBAL_KEY] = JSON.stringify({ version: 1, previewOnSave: false, keepWarm: true, timeoutSecs: 20 });
+  assert.deepEqual(loadGlobalSettings(kv), { ...full, wakatime: false, wakatimeHideNames: false, wakatimePath: "" });
+  saveGlobalSettings(full, kv);
   assert.equal(JSON.parse(kv.data[GLOBAL_KEY]).version, SETTINGS_VERSION);
   kv.data[GLOBAL_KEY] = "garbage";
   assert.equal(loadGlobalSettings(kv).timeoutSecs, 10);
@@ -98,17 +103,20 @@ test("cleanVersion and missingTools", () => {
   );
 });
 
-test("leak markers in book.yaml: parse and set, preserving other keys", () => {
-  const yaml = "# my book\ntitle: T\nleak_markers: [A]\nparts:\n  - chapters: [c1]\n";
-  assert.deepEqual(parseLeakMarkers(yaml), ["A"]);
-  const out = setLeakMarkers(yaml, ["A", " B ", ""]);
+test("leak markers in book.toml: parse and set, preserving other keys", () => {
+  const toml = '# my book\n[book]\ntitle = "T" # keep\n\n[output.html]\ndefault-theme = "navy"\n\n[textbook]\nleak_markers = ["A"]\n\n[[textbook.parts]]\nchapters = ["c1"]\n';
+  assert.deepEqual(parseLeakMarkers(toml), ["A"]);
+  const out = setLeakMarkers(toml, ["A", " B ", ""]);
   assert.deepEqual(parseLeakMarkers(out), ["A", "B"]);
   assert.match(out, /# my book/);
-  assert.match(out, /title: T/);
-  assert.match(out, /chapters: \[ c1 \]|chapters: \[c1\]/);
-  assert.ok(!/leak_markers/.test(setLeakMarkers(yaml, [])));
-  assert.deepEqual(parseLeakMarkers("title: x"), []);
-  assert.deepEqual(parseLeakMarkers(": : bad"), []);
+  assert.match(out, /title = "T" # keep/);
+  assert.match(out, /default-theme = "navy"/);
+  assert.match(out, /chapters = \[ ?"c1" ?\]/);
+  const none = setLeakMarkers(toml, []);
+  assert.ok(!/leak_markers/.test(none));
+  assert.match(none, /chapters = \[ ?"c1" ?\]/);
+  assert.deepEqual(parseLeakMarkers('[book]\ntitle = "x"'), []);
+  assert.deepEqual(parseLeakMarkers("= = bad"), []);
 });
 
 test("validation: parseIssues is defensive", () => {
@@ -139,5 +147,13 @@ test("validation: jump targets", () => {
   assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/ch02-loops/exercises/ex3" }, slugs), { slug: "ch02-loops", exercise: "ex3" });
   assert.equal(jumpTarget({ level: "warning", message: "", file: "chapters/orphan" }, slugs), null);
   assert.equal(jumpTarget({ level: "error", message: "" }, slugs), null);
-  assert.equal(jumpTarget({ level: "error", message: "", file: "book.yaml" }, slugs), null);
+  assert.equal(jumpTarget({ level: "error", message: "", file: "book.toml" }, slugs), null);
+});
+
+test("global settings: wakatime fields are validated", () => {
+  const g = parseGlobalSettings({ wakatime: true, wakatimeHideNames: "yes", wakatimePath: "  /x/wakatime-cli " });
+  assert.equal(g.wakatime, true);
+  assert.equal(g.wakatimeHideNames, false);
+  assert.equal(g.wakatimePath, "/x/wakatime-cli");
+  assert.equal(parseGlobalSettings(null).wakatime, false);
 });

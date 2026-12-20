@@ -1,5 +1,5 @@
 import path from "node:path";
-import { build, leakCheck, validate, type Edition, type Issue } from "./compiler/index.ts";
+import { applyImport, build, leakCheck, needsImport, planImport, validate, type Edition, type Issue } from "./compiler/index.ts";
 
 const USAGE = `textbook <command> [project-dir] [options]
 
@@ -7,13 +7,15 @@ Commands:
   build      validate, generate student + instructor editions, run mdbook, leak-check
   validate   check chapters, exercise references and solutions only
   check      leak-check an existing build/student
+  import     convert an mdBook project (src/SUMMARY.md) into chapters/ + [textbook] in book.toml; src/ is left untouched
 
 Options:
   --no-mdbook        generate sources only, skip \`mdbook build\`
   --mdbook <path>    path to the mdbook binary
   --no-clean         update build/<edition> in place instead of wiping it (keeps \`mdbook serve\` alive)
   --edition <name>   build only student or instructor (repeatable)
-  --json             (validate) print {"issues":[...]} as JSON on stdout; exit code 1 if any error`;
+  --dry-run          (import) only report what would be imported
+  --json             (import, validate) print {"issues":[...]} as JSON on stdout; exit code 1 if any error`;
 
 function print(issues: Issue[]) {
   for (const i of issues) console.error(`${i.level.toUpperCase()}${i.file ? " " + i.file : ""}: ${i.message}`);
@@ -21,10 +23,11 @@ function print(issues: Issue[]) {
 
 const args = process.argv.slice(2);
 const cmd = args.shift();
-const flags = { json: false, mdbook: true, clean: true, editions: [] as Edition[], mdbookPath: undefined as string | undefined };
+const flags = { json: false, dryRun: false, mdbook: true, clean: true, editions: [] as Edition[], mdbookPath: undefined as string | undefined };
 const pos: string[] = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--json") flags.json = true;
+  else if (args[i] === "--dry-run") flags.dryRun = true;
   else if (args[i] === "--no-mdbook") flags.mdbook = false;
   else if (args[i] === "--no-clean") flags.clean = false;
   else if (args[i] === "--edition") flags.editions.push(args[++i] as Edition);
@@ -33,13 +36,30 @@ for (let i = 0; i < args.length; i++) {
 }
 const root = path.resolve(pos[0] ?? ".");
 
+if (cmd === "import") {
+  try {
+    if (!needsImport(root)) throw new Error("Nothing to import: there is no src/SUMMARY.md, or chapters are already set up in this project.");
+    const plan = flags.dryRun ? planImport(root) : applyImport(root);
+    if (flags.json) console.log(JSON.stringify({ ok: true, dryRun: flags.dryRun, chapters: plan.files.length, parts: plan.parts, warnings: plan.warnings }));
+    else {
+      console.log(`${flags.dryRun ? "Would import" : "Imported"} ${plan.files.length} chapter(s) in ${plan.parts.length} part(s).`);
+      for (const w of plan.warnings) console.error(`WARNING: ${w}`);
+    }
+    process.exit(0);
+  } catch (e) {
+    if (flags.json) console.log(JSON.stringify({ ok: false, error: (e as Error).message }));
+    else console.error((e as Error).message);
+    process.exit(1);
+  }
+}
+
 if (cmd === "validate" && flags.json) {
   // Machine-readable mode used by the desktop app: never throws, always prints one JSON document.
   let issues: Issue[];
   try {
     issues = validate(root);
   } catch (e) {
-    issues = [{ level: "error", file: "book.yaml", message: (e as Error).message }];
+    issues = [{ level: "error", file: "book.toml", message: (e as Error).message }];
   }
   console.log(JSON.stringify({ issues }));
   process.exit(issues.some((i) => i.level === "error") ? 1 : 0);

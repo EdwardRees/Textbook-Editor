@@ -20,12 +20,14 @@
     oninsert: (marker: string) => void;
     /** Called after an exercise file was written (lets the viewer regenerate). */
     onsaved?: () => void;
+    /** file activity for time tracking; `entity` is the absolute path of the exercise file */
+    onactivity?: (entity: string, write: boolean) => void;
     /** exercise timeout (seconds) this panel starts with */
     defaultTimeout?: number;
     /** selects an exercise when it changes (used to jump here from the validation panel) */
     focus?: { exercise: string; n: number } | null;
   }
-  let { root, slug, allSlugs, oninsert, onsaved, defaultTimeout, focus = null }: Props = $props();
+  let { root, slug, allSlugs, oninsert, onsaved, onactivity, defaultTimeout, focus = null }: Props = $props();
 
   const LABELS: Record<ExerciseFile, string> = { "prompt.md": "Prompt", "starter.py": "Starter", "solution.py": "Solution", "tests.py": "Tests" };
   let exercises: string[] = $state([]);
@@ -206,7 +208,7 @@
           {#key `${slug}/${selected}/${tab}`}
             {@const ex = selected}
             {@const f = tab}
-            <CodeEditor bind:this={editor} initial={content} language={f.endsWith(".md") ? "markdown" : "python"} onsave={mkSave(root, slug, ex, f)} />
+            <CodeEditor bind:this={editor} initial={content} language={f.endsWith(".md") ? "markdown" : "python"} onsave={mkSave(root, slug, ex, f)} onactivity={(w) => onactivity?.(`${root}/chapters/${slug}/exercises/${ex}/${f}`, w)} />
           {/key}
         {/if}
       </div>

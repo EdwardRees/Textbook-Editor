@@ -81,8 +81,16 @@ export interface GlobalSettings {
   keepWarm: boolean;
   /** exercise Run timeout (seconds) a new exercise panel starts with */
   timeoutSecs: number;
+  /** send WakaTime heartbeats (off by default: it shares file paths and the book title with a third party) */
+  wakatime: boolean;
+  /** send "hidden" file names (wakatime-cli --hide-file-names) */
+  wakatimeHideNames: boolean;
+  /** optional wakatime-cli path override */
+  wakatimePath: string;
 }
-export const DEFAULT_GLOBAL: GlobalSettings = { previewOnSave: true, keepWarm: false, timeoutSecs: 10 };
+export const DEFAULT_GLOBAL: GlobalSettings = {
+  previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "",
+};
 
 export function clampTimeout(n: unknown, fallback = DEFAULT_GLOBAL.timeoutSecs): number {
   return typeof n === "number" && Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), 600) : fallback;
@@ -95,6 +103,9 @@ export function parseGlobalSettings(raw: Record<string, unknown> | null): Global
     previewOnSave: typeof raw.previewOnSave === "boolean" ? raw.previewOnSave : d.previewOnSave,
     keepWarm: typeof raw.keepWarm === "boolean" ? raw.keepWarm : d.keepWarm,
     timeoutSecs: clampTimeout(raw.timeoutSecs),
+    wakatime: typeof raw.wakatime === "boolean" ? raw.wakatime : d.wakatime,
+    wakatimeHideNames: typeof raw.wakatimeHideNames === "boolean" ? raw.wakatimeHideNames : d.wakatimeHideNames,
+    wakatimePath: typeof raw.wakatimePath === "string" ? raw.wakatimePath.trim() : d.wakatimePath,
   };
 }
 

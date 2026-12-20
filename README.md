@@ -15,7 +15,7 @@ npm run tauri dev                 # dev app with hot reload (Vite on :1420)
 npm run dev                       # frontend only in a browser (no file access; Tauri APIs unavailable)
 ```
 
-Click "Open project...", pick a folder containing `book.yaml` (try `example/`). The last project is remembered. On first
+Click "Open project...", pick a folder containing `book.toml` (try `example/`). The last project is remembered. On first
 run, if mdbook/node/python cannot be found, the Settings dialog opens by itself (see "Settings and tools").
 
 ### Release bundle
@@ -50,7 +50,7 @@ itself uses TypeScript 7, which svelte-check cannot load. The script installs th
 ## Architecture
 
 ```
-book.yaml  chapters/<slug>/chapter.md  chapters/<slug>/exercises/<exN>/{prompt.md,starter.py,solution.py,tests.py}
+book.toml  chapters/<slug>/chapter.md  chapters/<slug>/exercises/<exN>/{prompt.md,starter.py,solution.py,tests.py}
         |                                         (plain files, edited by the app via the Tauri fs plugin)
         v
 src/compiler (TypeScript)  --esbuild-->  dist-compiler/cli.mjs   run as `node cli.mjs <cmd> <project>`
@@ -69,24 +69,24 @@ build/student  build/instructor   (generated mdbook projects)  --> `mdbook build
 - **Frontend** (`app/src/`): `App.svelte` (project state), `ChapterTree`, `MarkdownEditor`, `ExercisePanel` + `CodeEditor`,
   `BookViewer`, `BuildLog`, `ValidationPanel`, `SettingsDialog`. Orchestration of builds/servers/validation is in
   `lib/session.svelte.ts`; everything decidable without Tauri is in pure modules with unit tests: `lib/bookModel.ts`
-  (book.yaml editing), `lib/viewer.ts` (status machine, rebuild scheduler, per-project settings), `lib/exerciseModel.ts`,
+  (book.toml editing), `lib/viewer.ts` (status machine, rebuild scheduler, per-project settings), `lib/exerciseModel.ts`, `lib/wakatime.ts` (heartbeat throttle),
   `lib/settings.ts` (versioned global settings, tool paths, first run), `lib/validation.ts` (issue parsing, jump targets).
 
 ### Validation
 
-`validate` runs on project open, (debounced) after every save of a chapter or exercise file or edit of `book.yaml`, and
+`validate` runs on project open, (debounced) after every save of a chapter or exercise file or edit of `book.toml`, and
 before Build. The topbar badge shows the counts; clicking it opens the panel. "Open chapter"/"Open exercise" jumps to the
 chapter or exercise (issues in folders that are not in the tree cannot be opened). Checks:
 
 | Level | Check |
 |---|---|
-| error | chapter listed in `book.yaml` without `chapters/<slug>/chapter.md` |
+| error | chapter listed in `book.toml` without `chapters/<slug>/chapter.md` |
 | error | chapter listed more than once |
 | error | `{{exercise ref}}` that resolves to nothing; or whose prefix matches several chapter folders (ambiguous) |
 | error | unclosed `:::instructor` block |
 | error | exercise folder without `prompt.md` or `solution.py` |
 | warning | exercise folder without `starter.py` |
-| warning | folder in `chapters/` not listed in `book.yaml` (orphan) |
+| warning | folder in `chapters/` not listed in `book.toml` (orphan) |
 | warning | several chapter folders share a prefix (`ch02-a`, `ch02-b`) |
 
 Errors block the build: the app validates first (so running servers are not stopped for nothing) and prints
@@ -101,7 +101,7 @@ Errors block the build: the app validates first (so running servers are not stop
   both editions one after another and ends with a leak check, then restarts the servers. **Check student build** runs
   only the leak check.
 - The leak check scans `build/student` (html/js/json/md/txt, including the search index) for solution lines that are not in
-  the starter, instructor remnants, and the `leak_markers` from `book.yaml`.
+  the starter, instructor remnants, and the `leak_markers` from `book.toml`.
 
 ### Exercises
 
@@ -118,7 +118,7 @@ The gear in the topbar opens Settings:
   `/usr/local/bin`, `~/.cargo/bin`, `~/.volta/bin`, `~/.local/bin`, `/usr/bin` (plus pyenv/asdf for Python) and then `PATH`.
 - **Defaults**: preview on save, keep both servers warm (for projects that never stored their own choice), exercise
   timeout.
-- **Leak markers**: edit the `leak_markers` list; written back to `book.yaml` with all other keys and comments preserved.
+- **Leak markers**: edit the `leak_markers` list; written back to `book.toml` with the rest of the file preserved.
 
 Persistence (browser `localStorage`, all JSON with a `version` field; corrupt, unknown-version or wrongly typed data falls
 back to defaults, unknown keys are dropped):
@@ -135,11 +135,10 @@ explanation; otherwise the defaults are stored silently.
 ## Project layout
 
 ```
-book.toml                  # mdbook config (title, preprocessors); copied into each edition
-book.yaml                  # title, parts/chapters order, leak_markers
+book.toml                  # mdbook config; textbook settings (parts/chapters order, leak_markers) in [textbook]; copied (minus [textbook]) into each edition
 chapters/<slug>/chapter.md # prose + markers
 chapters/<slug>/exercises/<exN>/{prompt.md,starter.py,solution.py,tests.py (optional)}
-snippets/                  # copied to build/<edition>/src/snippets
+code/                      # reusable snippets, copied to build/<edition>/code and build/<edition>/src/code (snippets/ works the same)
 build/student|instructor/  # generated mdbook projects (safe to delete)
 ```
 
@@ -147,20 +146,67 @@ Repository: `src/` compiler + CLI, `tests/` node:test suites, `app/` Svelte fron
 `dist-compiler/` and `dist-app/` generated bundles, `tools/svelte-check/` isolated svelte-check install, `example/` sample
 project.
 
-## book.yaml reference
+## book.toml reference
 
-```yaml
-title: Python Through Projects        # book title (default "Untitled Book")
-leak_markers: ["INSTRUCTOR-ONLY"]     # extra strings that must not appear in build/student
-parts:                                # either parts...
-  - title: Foundations                # optional part title
-    chapters: [ch01-intro, ch02-loops]   # chapter folder names under chapters/
-# ...or one flat untitled part:
-# chapters: [ch01-intro, ch02-loops]
+The project's `book.toml` is mdBook's own config file. Textbook settings live in a `[textbook]` table, which mdBook
+ignores; the compiler strips it from the `book.toml` copied into `build/<edition>/`.
+
+```toml
+[book]
+title = "Python Through Projects"     # book title (default "Untitled Book")
+
+[textbook]
+leak_markers = ["INSTRUCTOR-ONLY"]    # extra strings that must not appear in build/student
+
+[[textbook.parts]]                    # either parts...
+title = "Foundations"                 # optional part title
+chapters = ["ch01-intro", "ch02-loops"]   # chapter folder names under chapters/
+
+# ...or one flat untitled part, directly under [textbook]:
+# chapters = ["ch01-intro", "ch02-loops"]
 ```
 
-The editor rewrites only `parts`/`chapters` (drag and drop, new chapter) and `leak_markers` (Settings); other keys and
-comments are kept.
+The editor rewrites only the `[textbook]` tables (drag and drop, new chapter, Settings). Everything else, including your
+mdBook tables and comments outside `[textbook]`, is kept as is; comments inside `[textbook]` are not preserved.
+
+## Code snippets (`code/`)
+
+Put reusable code in `code/` at the project root (subfolders are fine) and pull it into a chapter with mdBook's own include:
+
+```
+{{#include ../code/loops/range.py}}      <- standard mdBook layout: code/ next to src/
+{{#include code/loops/range.py}}         <- also works
+{{#include ../code/loops/range.py:2:5}}  <- line ranges and anchors, as in mdBook
+```
+
+Both forms resolve because each edition build gets a copy of `code/` beside `src/` and inside it. In the app, **Show code**
+(under the chapter editor) lists the files, edits them with autosave, creates new ones, and has **Insert** (puts the include
+line at the chapter cursor) and **Copy include**. Validation warns when an include points at a missing file in `code/` or
+`snippets/`. The older `snippets/` folder is still copied the same way. Code files are copied as is into both editions, so keep
+solutions in exercises, not in `code/`. Not yet in the app: renaming and deleting code files (do that in Finder).
+
+## Importing an existing mdBook project
+
+Open a folder that has a standard mdBook layout (`book.toml` plus `src/SUMMARY.md` and chapter files) and no chapters set
+up yet, and the app offers **Import chapters**. The same thing from the terminal: `textbook import <dir> [--dry-run]`.
+
+- Each linked chapter file is copied to `chapters/<slug>/chapter.md` (slug from the file path, e.g. `guide/install.md` ->
+  `guide-install`); `# Part` headings become parts, and prefix/suffix chapters become untitled parts.
+- A chapter file with no `# Heading` gets its SUMMARY title as one.
+- `src/` is not modified and existing chapter folders are never overwritten. A missing `book.toml` is created.
+- Nested sub-chapters are flattened into their part, and draft (`[Title]()`), external and missing entries are skipped; the
+  app shows how many notes there are, and the CLI prints them as warnings.
+- Not handled: images or other assets in `src/` and relative links between chapters are not rewritten, so check those
+  after importing.
+
+## WakaTime (optional)
+
+Settings > WakaTime, off by default. When enabled, the app runs `wakatime-cli` (found in `~/.wakatime/`, Homebrew dirs or
+PATH, or the override path) to send a heartbeat when you open, edit or save a chapter or exercise file. The book title is
+the WakaTime project; `chapter.md`/`prompt.md` count as "writing docs" (Markdown), `.py` exercise files as "coding"
+(Python). Heartbeats are throttled to one per file every 2 minutes, except saves and switching files. The API key stays in
+`~/.wakatime.cfg` (the app only checks that one exists), and `wakatime-cli` queues heartbeats while offline. "Hide file
+names" passes `--hide-file-names`. Failures are ignored, so tracking never interrupts editing.
 
 ## Markers reference (in chapter.md)
 
@@ -178,7 +224,7 @@ Markers inside fenced code blocks (``` or ~~~) are left untouched. The first `# 
   be done by a human.
 - macOS/Unix only for now (process-group handling and executable detection use Unix APIs).
 - `node` and `mdbook` (and `python` for Run) must be installed; they are not bundled. The `.app` is unsigned.
-- External edits to `book.yaml` or chapter files while the app is open are not picked up until the project is reopened.
+- External edits to `book.toml` or chapter files while the app is open are not picked up until the project is reopened.
 - Closing the window does not wait for the 0.8 s autosave debounce; use Cmd/Ctrl+S before quitting if in doubt. Switching
   chapters/exercises/projects flushes edits first and refuses to switch if saving fails.
 - Each mdbook server runs on its own port, so iframes are cross-origin: panes follow the app sidebar, not links clicked in

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import ChapterTree from "./ChapterTree.svelte";
   import MarkdownEditor from "./MarkdownEditor.svelte";
   import ExercisePanel from "./ExercisePanel.svelte";
+  import CodePanel from "./CodePanel.svelte";
   import BookViewer from "./BookViewer.svelte";
   import BuildLog from "./BuildLog.svelte";
   import ValidationPanel from "./ValidationPanel.svelte";
@@ -11,7 +13,8 @@
   import {
     defaultKV, isFirstRun, loadGlobalSettings, loadToolPaths, missingTools, saveGlobalSettings, type GlobalSettings,
   } from "./lib/settings.ts";
-  import { detectAll } from "./lib/tools.ts";
+  import { detectAll, detectWakaTime, sendHeartbeat } from "./lib/tools.ts";
+  import { WakaTimeTracker } from "./lib/wakatime.ts";
   import { findPython } from "./lib/exercises.ts";
   import { markerInsertion } from "./lib/exerciseModel.ts";
   import { ViewerSession } from "./lib/session.svelte.ts";
@@ -34,6 +37,8 @@
   let busy = $state(false);
   let editor: MarkdownEditor | undefined = $state();
   let showExercises = $state(false);
+  let showCode = $state(false);
+  let codePanel: CodePanel | undefined = $state();
   let showValidation = $state(false);
   let showSettings = $state(false);
   let firstRun = $state(false);
@@ -41,7 +46,21 @@
   let focus: { exercise: string; n: number } | null = $state(null);
   let exPanel: ExercisePanel | undefined = $state();
   let selectToken = 0;
+  /** an mdBook project (src/SUMMARY.md, no chapters yet) that can be imported; null = nothing to offer */
+  let importOffer: { chapters: number; warnings: string[] } | null = $state(null);
+  let importing = $state(false);
   const session = new ViewerSession();
+  const waka = new WakaTimeTracker(sendHeartbeat);
+
+  /** Re-reads the WakaTime settings (and looks for wakatime-cli when enabled) for the current project. */
+  async function configureWaka() {
+    const g = loadGlobalSettings();
+    let cli: string | null = null;
+    if (g.wakatime) {
+      try { cli = (await detectWakaTime(g.wakatimePath)).path; } catch { cli = null; }
+    }
+    waka.configure({ enabled: g.wakatime, cli, project: bookTitle, hideFileNames: g.wakatimeHideNames });
+  }
   let counts = $derived(countIssues(session.issues));
 
   /** Saves pending edits in the chapter and exercise editors; false (with a message) if something could not be written. */
@@ -49,7 +68,8 @@
     try {
       const a = editor ? await editor.flush() : true;
       const b = exPanel ? await exPanel.flush() : true;
-      if (a && b) return true;
+      const c = codePanel ? await codePanel.flush() : true;
+      if (a && b && c) return true;
     } catch { /* fall through */ }
     error = "Could not save your latest edits (see the editor's status bar). Nothing was switched.";
     return false;
@@ -64,13 +84,18 @@
       parts = parseParts(bookText);
       bookTitle = parseTitle(bookText);
       root = path;
+      void configureWaka();
       selected = null;
       content = null;
       titles = {};
       showExercises = false;
+      showCode = false;
       showValidation = false;
       focus = null;
-      session.open(path).catch((e) => (error = `Viewer could not start: ${e}`)); // stops the previous project's servers first
+      importOffer = null;
+      session.open(path)
+        .catch((e) => (error = `Viewer could not start: ${e}`)) // stops the previous project's servers first
+        .then(() => checkImport(path));
       setLastProject(path);
       await loadTitles();
     } catch (e) {
@@ -84,6 +109,43 @@
       setLastProject(null);
     } finally {
       busy = false;
+    }
+  }
+
+  /** Runs the bundled compiler's `import` command; `dryRun` only reports what would happen. */
+  async function runImport(path: string, dryRun: boolean) {
+    const node = session.paths.node;
+    if (!node) throw new Error("Node.js was not found, so the import cannot run (see Settings).");
+    const r = await invoke<{ stdout: string; stderr: string; code: number }>("run_compiler_capture", {
+      node, args: ["import", path, "--json", ...(dryRun ? ["--dry-run"] : [])],
+    });
+    const out = JSON.parse(r.stdout.trim() || "{}");
+    if (!out.ok) throw new Error(out.error ?? (r.stderr.trim() || "Import failed."));
+    return out as { chapters: number; warnings: string[] };
+  }
+
+  async function checkImport(path: string) {
+    importOffer = null;
+    try {
+      const out = await runImport(path, true);
+      if (root === path && out.chapters > 0) importOffer = { chapters: out.chapters, warnings: out.warnings };
+    } catch { /* not an mdBook project, or nothing to import: no offer */ }
+  }
+
+  async function doImport() {
+    if (!root || importing) return;
+    const r = root;
+    importing = true;
+    error = "";
+    try {
+      await runImport(r, false);
+      importOffer = null;
+      root = null; // force a clean reopen so the new chapter list is read
+      await openProject(r);
+    } catch (e) {
+      error = `Import failed: ${e instanceof Error ? e.message : e}`;
+    } finally {
+      importing = false;
     }
   }
 
@@ -118,7 +180,7 @@
       session.requestValidation();
     } catch (e) {
       parts = prev;
-      error = `Could not write book.yaml: ${e}`;
+      error = `Could not write book.toml: ${e}`;
     }
   }
 
@@ -150,9 +212,9 @@
       const slug = uniqueSlug(slugify(title), allSlugs(parts));
       const text = await createChapter(root!, slug, title);
       const next = addChapter(parts, slug, partIndex);
-      const yaml = serializeParts(bookText, next);
-      await writeBook(root!, yaml);
-      bookText = yaml;
+      const toml = serializeParts(bookText, next);
+      await writeBook(root!, toml);
+      bookText = toml;
       parts = next;
       titles[slug] = extractTitle(text, slug);
       selectToken++;
@@ -189,6 +251,7 @@
 
   function settingsChanged(g: GlobalSettings) {
     global = g;
+    void configureWaka();
     void findPython(true); // refresh the cached Python path after an override change
     session.redetect().catch(session.fail);
   }
@@ -262,10 +325,20 @@
     <div class="banner" role="alert">{error} <button class="small" onclick={() => (error = "")}>Dismiss</button></div>
   {/if}
 
+  {#if importOffer && root}
+    <div class="banner info" role="status">
+      This looks like a standard mdBook project: found {importOffer.chapters} chapter{importOffer.chapters === 1 ? "" : "s"} in <code>src/SUMMARY.md</code>.
+      Import copies them into <code>chapters/</code> and records the order in <code>book.toml</code>; <code>src/</code> is not changed.
+      {#if importOffer.warnings.length}<span title={importOffer.warnings.join("\n")}>({importOffer.warnings.length} note{importOffer.warnings.length === 1 ? "" : "s"}: hover)</span>{/if}
+      <button class="small primary" onclick={doImport} disabled={importing}>{importing ? "Importing..." : "Import chapters"}</button>
+      <button class="small" onclick={() => (importOffer = null)}>Not now</button>
+    </div>
+  {/if}
+
   {#if !root}
     <main class="welcome">
       <h1>Textbook Editor</h1>
-      <p>Open a project folder containing <code>book.yaml</code>.</p>
+      <p>Open a project folder containing <code>book.toml</code>.</p>
       <button class="primary" onclick={choose} disabled={busy}>Open project…</button>
     </main>
   {:else}
@@ -279,12 +352,24 @@
             {@const slug = selected}
             {@const r = root!}
             <div class="center-body">
-              <MarkdownEditor bind:this={editor} initial={content} onsave={(t) => saveCurrent(r, slug, t)} />
+              <MarkdownEditor bind:this={editor} initial={content} onsave={(t) => saveCurrent(r, slug, t)} onactivity={(w) => waka.beat(`${r}/chapters/${slug}/chapter.md`, w)} />
               <div class="ex-toggle">
-                <button class="small" onclick={() => (showExercises = !showExercises)} aria-expanded={showExercises}>
+                <button class="small" onclick={() => { showExercises = !showExercises; if (showExercises) showCode = false; }} aria-expanded={showExercises}>
                   {showExercises ? "Hide exercises" : "Show exercises"}
                 </button>
+                <button class="small" onclick={() => { showCode = !showCode; if (showCode) showExercises = false; }} aria-expanded={showCode}>
+                  {showCode ? "Hide code" : "Show code"}
+                </button>
               </div>
+              {#if showCode}
+                <CodePanel
+                  bind:this={codePanel}
+                  root={r}
+                  oninsert={(t) => editor?.insertAtCursor((doc, pos) => markerInsertion(doc, pos, t))}
+                  onsaved={() => session.onSaved()}
+                  onactivity={(entity, w) => waka.beat(entity, w)}
+                />
+              {/if}
               {#if showExercises}
                 <ExercisePanel
                   bind:this={exPanel}
@@ -295,6 +380,7 @@
                   allSlugs={allSlugs(parts)}
                   oninsert={(m) => editor?.insertAtCursor((doc, pos) => markerInsertion(doc, pos, m))}
                   onsaved={() => session.onSaved()}
+                  onactivity={(entity, w) => waka.beat(entity, w)}
                 />
               {/if}
             </div>

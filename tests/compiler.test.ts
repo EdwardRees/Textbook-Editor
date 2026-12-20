@@ -108,14 +108,14 @@ test("validate: orphan folders, duplicate listing, shared prefixes, missing chap
   };
   w("chapters/ch03-orphan/chapter.md", "# Orphan\n");
   w("chapters/ch02-more/chapter.md", "# More\n{{exercise ch02/ex1}}\n");
-  fs.writeFileSync(path.join(root, "book.yaml"), "title: T\nchapters: [ch01-intro, ch02-loops, ch02-more, ch01-intro, ch09-gone]\n");
+  fs.writeFileSync(path.join(root, "book.toml"), '[book]\ntitle = "T"\n[textbook]\nchapters = ["ch01-intro", "ch02-loops", "ch02-more", "ch01-intro", "ch09-gone"]\n');
   const issues = validate(root);
   const has = (re: RegExp, level?: string) => issues.some((i) => re.test(i.message) && (!level || i.level === level));
   assert.ok(has(/"ch03-orphan" is not listed/, "warning"));
   assert.ok(has(/"ch01-intro" is listed more than once/, "error"));
   assert.ok(has(/ch02-loops, ch02-more share the prefix "ch02"/, "warning"));
   assert.ok(has(/"ch02\/ex1" is ambiguous/, "error"));
-  assert.ok(has(/"ch09-gone" listed in book.yaml has no/, "error"));
+  assert.ok(has(/"ch09-gone" listed in book.toml has no/, "error"));
 });
 
 test("validate: orphan alone is only a warning and build still succeeds", () => {
@@ -125,4 +125,29 @@ test("validate: orphan alone is only a warning and build still succeeds", () => 
   assert.equal(issues.length, 1);
   assert.equal(issues[0].level, "warning");
   assert.ok(build({ root, mdbook: false }).ok);
+});
+
+test("code folder: copied beside and inside src, includes resolve, missing include warns, stale copy removed", () => {
+  const root = tmpProject();
+  fs.mkdirSync(path.join(root, "code/sub"), { recursive: true });
+  fs.writeFileSync(path.join(root, "code/sub/a.py"), "print('A')\n");
+  fs.writeFileSync(path.join(root, "chapters/ch01-intro/chapter.md"), "# Intro\n\n```python\n{{#include ../code/sub/a.py}}\n```\n\n{{#include code/sub/a.py}}\n{{#include ../code/nope.py}}\n{{#include snippets/old.py}}\n{{#include https-ish/x.py}}\n");
+  const issues = validate(root);
+  const missing = issues.filter((i) => /does not exist/.test(i.message)).map((i) => i.message);
+  assert.equal(missing.length, 2);
+  assert.match(missing[0], /code\/nope\.py/);
+  assert.match(missing[1], /snippets\/old\.py/);
+  assert.ok(issues.every((i) => i.level !== "error"));
+  fs.writeFileSync(path.join(root, "chapters/ch01-intro/chapter.md"), "# Intro\n\n```python\n{{#include ../code/sub/a.py}}\n```\n");
+  const r = build({ root, mdbook: true });
+  assert.ok(r.ok, JSON.stringify(r.issues));
+  for (const ed of ["student", "instructor"]) {
+    assert.ok(fs.existsSync(path.join(root, "build", ed, "code/sub/a.py")));
+    assert.ok(fs.existsSync(path.join(root, "build", ed, "src/code/sub/a.py")));
+    assert.match(fs.readFileSync(path.join(root, "build", ed, "book/ch01-intro.html"), "utf8"), /print\(.*A.*\)/);
+  }
+  fs.rmSync(path.join(root, "code"), { recursive: true });
+  build({ root, mdbook: false, clean: false });
+  assert.ok(!fs.existsSync(path.join(root, "build/student/code")));
+  assert.ok(!fs.existsSync(path.join(root, "build/student/src/code")));
 });

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { loadChapter, loadConfig } from "./config.ts";
+import { loadChapter, loadConfig, stripTextbook } from "./config.ts";
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
@@ -59,6 +59,21 @@ function syncDir(from: string, to: string) {
   for (const e of fs.readdirSync(to)) if (!names.has(e)) fs.rmSync(path.join(to, e), { recursive: true, force: true });
 }
 
+/** Folders of reusable code that chapters pull in with mdBook's `{{#include ...}}`. `code/` is the main one. */
+export const CODE_DIRS = ["code", "snippets"];
+
+/**
+ * Project file an `{{#include <href>}}` points at, when it targets a code folder; null for anything else.
+ * Chapters are built into build/<edition>/src/, with the code folders copied both to src/<dir> and to ../<dir>,
+ * so `code/x.py` and `../code/x.py` are the same file.
+ */
+export function includeTarget(root: string, href: string): string | null {
+  const file = href.split(":")[0].trim().replace(/^\.\.\//, "").replace(/^\.\//, "");
+  const [dir, ...rest] = file.split("/");
+  if (!CODE_DIRS.includes(dir) || !rest.length || rest.includes("..")) return null;
+  return path.join(root, dir, ...rest);
+}
+
 /** Chapter folders whose name matches an `{{exercise <prefix>/...}}` prefix (same rule as resolveExerciseDir). */
 export function prefixMatches(dirs: string[], prefix: string): string[] {
   return dirs.filter((d) => d === prefix || d.startsWith(prefix + "-"));
@@ -73,7 +88,7 @@ export function validate(root: string): Issue[] {
   // chapters listed more than once
   const seenSlugs = new Set<string>();
   for (const slug of listed) {
-    if (seenSlugs.has(slug)) issues.push({ level: "error", message: `chapter "${slug}" is listed more than once in book.yaml` });
+    if (seenSlugs.has(slug)) issues.push({ level: "error", message: `chapter "${slug}" is listed more than once in book.toml` });
     seenSlugs.add(slug);
   }
 
@@ -86,7 +101,7 @@ export function validate(root: string): Issue[] {
     /* no chapters dir: every listed chapter is reported missing below */
   }
   for (const d of onDisk) {
-    if (!seenSlugs.has(d)) issues.push({ level: "warning", file: `chapters/${d}`, message: `chapter folder "${d}" is not listed in book.yaml` });
+    if (!seenSlugs.has(d)) issues.push({ level: "warning", file: `chapters/${d}`, message: `chapter folder "${d}" is not listed in book.toml` });
   }
 
   // chapter prefixes shared by several folders make `{{exercise chNN/exN}}` ambiguous
@@ -103,7 +118,7 @@ export function validate(root: string): Issue[] {
   for (const slug of [...seenSlugs]) {
     const ch = loadChapter(root, slug);
     if (!ch) {
-      issues.push({ level: "error", file: `chapters/${slug}`, message: `chapter "${slug}" listed in book.yaml has no chapters/${slug}/chapter.md` });
+      issues.push({ level: "error", file: `chapters/${slug}`, message: `chapter "${slug}" listed in book.toml has no chapters/${slug}/chapter.md` });
       continue;
     }
     // dry-run student processing to collect reference errors; ambiguous prefixes are errors when actually used
@@ -122,6 +137,12 @@ export function validate(root: string): Issue[] {
     issues.push(...res.issues);
     for (const r of ambiguous) {
       issues.push({ level: "error", file, message: `exercise reference "${r}" is ambiguous: ${prefixMatches(onDisk, r.split("/")[0]).join(", ")} all match` });
+    }
+    for (const m of ch.source.matchAll(/\{\{#(?:include|rustdoc_include|playground)\s+([^}\s]+)\s*\}\}/g)) {
+      const target = includeTarget(root, m[1]);
+      if (target && !fs.existsSync(target)) {
+        issues.push({ level: "warning", file, message: `{{#include ${m[1]}}} points to ${path.relative(root, target)}, which does not exist` });
+      }
     }
     const exDir = path.join(ch.dir, "exercises");
     if (fs.existsSync(exDir)) {
@@ -159,9 +180,16 @@ export function build(opts: BuildOptions): BuildResult {
     if (clean) fs.rmSync(out, { recursive: true, force: true });
     const src = path.join(out, "src");
     fs.mkdirSync(src, { recursive: true });
-    fs.copyFileSync(tomlPath, path.join(out, "book.toml"));
-    const snippets = path.join(root, "snippets");
-    if (fs.existsSync(snippets)) syncDir(snippets, path.join(src, "snippets"));
+    fs.writeFileSync(path.join(out, "book.toml"), stripTextbook(fs.readFileSync(tomlPath, "utf8")));
+    for (const dir of CODE_DIRS) {
+      const from = path.join(root, dir);
+      if (fs.existsSync(from)) {
+        syncDir(from, path.join(src, dir)); // {{#include code/x.py}}
+        syncDir(from, path.join(out, dir)); // {{#include ../code/x.py}}
+      } else if (!clean) {
+        for (const stale of [path.join(out, dir), path.join(src, dir)]) fs.rmSync(stale, { recursive: true, force: true }); // folder was removed
+      }
+    }
 
     const generated = new Set<string>(["SUMMARY.md"]);
     const summary: string[] = ["# Summary", ""];
@@ -182,7 +210,7 @@ export function build(opts: BuildOptions): BuildResult {
     if (!clean) {
       // Remove stale generated files (renamed/removed chapters, anything else that is not ours).
       for (const e of fs.readdirSync(src, { withFileTypes: true })) {
-        if (e.name === "snippets" || generated.has(e.name)) continue;
+        if (CODE_DIRS.includes(e.name) || generated.has(e.name)) continue;
         fs.rmSync(path.join(src, e.name), { recursive: true, force: true });
       }
     }

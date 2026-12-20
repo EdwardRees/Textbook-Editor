@@ -13,8 +13,10 @@
     initial: string;
     onsave: (text: string) => Promise<void>;
     onsaved?: (text: string) => void;
+    /** file activity for time tracking: on open, on every edit, and (write = true) on save */
+    onactivity?: (write: boolean) => void;
   }
-  let { initial, onsave, onsaved }: Props = $props();
+  let { initial, onsave, onsaved, onactivity }: Props = $props();
 
   const DEBOUNCE_MS = 800;
   let host: HTMLDivElement;
@@ -56,6 +58,7 @@
       } else {
         status = "unsaved";
       }
+      onactivity?.(true);
       onsaved?.(snapshot);
       return !dirty;
     } catch (e) {
@@ -76,6 +79,7 @@
   }
 
   onMount(() => {
+    onactivity?.(false);
     view = new EditorView({
       parent: host,
       state: EditorState.create({
@@ -88,6 +92,7 @@
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return;
             text = u.state.doc.toString();
+            onactivity?.(false);
             dirty = true;
             status = "unsaved";
             clearTimeout(timer);

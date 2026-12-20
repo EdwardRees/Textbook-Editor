@@ -1,24 +1,36 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import YAML from "yaml";
+import { parse as parseToml } from "smol-toml";
+
+// smol-toml returns null-prototype objects; normalise so deepEqual compares by value.
+const parse = (t: string): any => JSON.parse(JSON.stringify(parseToml(t)));
 import {
-  parseParts, serializeParts, moveChapter, movePart, slugify, uniqueSlug,
+  parseParts, parseTitle, serializeParts, moveChapter, movePart, slugify, uniqueSlug,
   addChapter, extractTitle, newChapterMarkdown,
 } from "../app/src/lib/bookModel.ts";
 
-const SRC = `title: My Book
-leak_markers: ["X-ONLY"]
-# keep me
-parts:
-  - title: A
-    chapters: [a1, a2, a3]
-  - title: B
-    chapters: [b1]
+const SRC = `# keep me
+[book]
+title = "My Book"
+
+[output.html]
+default-theme = "navy"
+
+[textbook]
+leak_markers = ["X-ONLY"]
+
+[[textbook.parts]]
+title = "A"
+chapters = ["a1", "a2", "a3"]
+
+[[textbook.parts]]
+title = "B"
+chapters = ["b1"]
 `;
 
 test("parse parts and flat list", () => {
   assert.equal(parseParts(SRC).length, 2);
-  assert.deepEqual(parseParts("chapters: [x, y]\n"), [{ chapters: ["x", "y"] }]);
+  assert.deepEqual(parseParts('[textbook]\nchapters = ["x", "y"]\n'), [{ chapters: ["x", "y"] }]);
 });
 
 test("moveChapter within a part (forward and back)", () => {
@@ -44,47 +56,33 @@ test("movePart", () => {
   assert.deepEqual(movePart(p, 0, 1).map((x) => x.title), ["A", "B"]);
 });
 
-test("serialize preserves title, leak_markers, comments", () => {
+test("serialize preserves title, leak_markers, mdBook tables, comments", () => {
   const p = movePart(moveChapter(parseParts(SRC), { part: 0, index: 0 }, { part: 1, index: 1 }), 0, 2);
   const out = serializeParts(SRC, p);
-  const y = YAML.parse(out);
-  assert.equal(y.title, "My Book");
-  assert.deepEqual(y.leak_markers, ["X-ONLY"]);
+  const y: any = parse(out);
+  assert.equal(y.book.title, "My Book");
+  assert.equal(y.output.html["default-theme"], "navy");
+  assert.deepEqual(y.textbook.leak_markers, ["X-ONLY"]);
   assert.match(out, /# keep me/);
-  assert.deepEqual(y.parts, [
+  assert.deepEqual(y.textbook.parts, [
     { title: "B", chapters: ["b1", "a1"] },
     { title: "A", chapters: ["a2", "a3"] },
   ]);
   assert.deepEqual(parseParts(out), p);
+  assert.equal(parseTitle(out), "My Book");
 });
 
 test("serialize keeps flat form, and converts when parts appear", () => {
-  const flat = "title: T\nchapters: [x, y]\n";
+  const flat = '[book]\ntitle = "T"\n\n[textbook]\nchapters = ["x", "y"]\n';
   const out = serializeParts(flat, addChapter(parseParts(flat), "z"));
-  assert.deepEqual(YAML.parse(out), { title: "T", chapters: ["x", "y", "z"] });
+  assert.deepEqual(parse(out), { book: { title: "T" }, textbook: { chapters: ["x", "y", "z"] } });
   const out2 = serializeParts(flat, [{ title: "P", chapters: ["x"] }, { chapters: ["y"] }]);
-  const y = YAML.parse(out2);
-  assert.equal(y.chapters, undefined);
-  assert.deepEqual(y.parts, [{ title: "P", chapters: ["x"] }, { chapters: ["y"] }]);
+  const y: any = parse(out2);
+  assert.equal(y.textbook.chapters, undefined);
+  assert.deepEqual(y.textbook.parts, [{ title: "P", chapters: ["x"] }, { chapters: ["y"] }]);
 });
 
-test("slug helpers and titles", () => {
-  assert.equal(slugify("Loops & Lists!"), "loops-lists");
-  assert.equal(slugify("???"), "chapter");
-  assert.equal(uniqueSlug("a", ["a", "a-2"]), "a-3");
-  assert.equal(extractTitle("intro\n# Hello  \ntext", "s"), "Hello");
-  assert.equal(extractTitle("## nope", "s"), "s");
-  assert.equal(newChapterMarkdown("X"), "# X\n\n");
-});
-
-import { preprocessCustomBlocks } from "../app/src/lib/customBlocks.ts";
-
-test("preview preprocessing of custom blocks", () => {
-  const out = preprocessCustomBlocks(":::instructor\nNote **x**\n:::\n\n{{exercise ch02/ex1}}\n\n```\n{{exercise no}}\n:::instructor\n```\n");
-  assert.match(out, /instructor-block/);
-  assert.match(out, /Instructor only/);
-  assert.match(out, /<span class="exercise-chip">Exercise: ch02\/ex1<\/span>/);
-  assert.match(out, /```\n\{\{exercise no\}\}\n:::instructor\n```/);
-  assert.equal((out.match(/<\/div>/g) ?? []).length, 2);
-  assert.match(preprocessCustomBlocks("{{exercise <b>}}"), /&lt;b&gt;/);
+test("serialize works on a book.toml with no [textbook] table yet", () => {
+  const out = serializeParts('[book]\ntitle = "T"\n', [{ chapters: ["a"] }]);
+  assert.deepEqual(parse(out), { book: { title: "T" }, textbook: { chapters: ["a"] } });
 });

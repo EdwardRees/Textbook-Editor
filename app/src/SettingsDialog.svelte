@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { bundledCompiler, detectAll } from "./lib/tools.ts";
+  import { bundledCompiler, detectAll, detectWakaTime, type WakaTimeStatus } from "./lib/tools.ts";
   import {
     clampTimeout, loadGlobalSettings, loadToolPaths, missingTools, saveGlobalSettings, saveToolPaths, TOOL_NAMES,
     type GlobalSettings, type ToolName, type ToolPaths, type ToolStatus,
@@ -34,6 +34,21 @@
   // svelte-ignore state_referenced_locally
   let markersText = $state((leakMarkers ?? []).join("\n"));
   let timeoutText = $state(String(g.timeoutSecs));
+  let waka: WakaTimeStatus | null = $state(null);
+
+  async function detectWaka() {
+    waka = null;
+    try { waka = await detectWakaTime(g.wakatimePath); } catch { waka = { path: null, version: null, configured: false }; }
+  }
+
+  async function browseWaka() {
+    try {
+      const r = await open({ directory: false, multiple: false, title: "Choose the wakatime-cli executable" });
+      if (typeof r === "string") { g.wakatimePath = r; await detectWaka(); }
+    } catch (e) {
+      message = `Could not open the file dialog: ${e}`;
+    }
+  }
 
   let missing = $derived(missingTools(statuses));
   const statusOf = (n: ToolName) => statuses.find((s) => s.name === n);
@@ -67,20 +82,22 @@
     if (!okTools || !okGlobal) { message = "Could not store settings (browser storage unavailable)."; return; }
     onchanged($state.snapshot(g));
     await detect();
+    await detectWaka();
     message = "Saved.";
   }
 
   async function saveMarkers() {
     try {
       await onsavemarkers(markersText.split("\n").map((l) => l.trim()).filter(Boolean));
-      message = "Leak markers written to book.yaml.";
+      message = "Leak markers written to book.toml.";
     } catch (e) {
-      message = `Could not write book.yaml: ${e}`;
+      message = `Could not write book.toml: ${e}`;
     }
   }
 
   onMount(() => {
     void detect();
+    void detectWaka();
     void bundledCompiler().then((c) => (compiler = c));
     // Opening the dialog counts as the first-run welcome: store defaults so it does not auto-open again.
     saveGlobalSettings(g);
@@ -133,13 +150,38 @@
       <label class="row">Exercise timeout <input type="number" min="1" max="600" bind:value={timeoutText} style="width:5em" /> seconds</label>
       <p class="muted small-note">Per-project choices (viewer mode, edition, toggles) are remembered separately for each project and take priority over these defaults.</p>
 
+      <h3>WakaTime</h3>
+      <label class="row"><input type="checkbox" bind:checked={g.wakatime} /> Track time with WakaTime</label>
+      <p class="muted small-note">
+        Sends a heartbeat (file path, book title as the project, language) via <code>wakatime-cli</code> when you open, edit or save a
+        chapter or exercise file. Off by default; the API key stays in <code>~/.wakatime.cfg</code> and is never read by this app.
+      </p>
+      <div class="tool">
+        <div class="trow">
+          <span class="dot" class:okc={waka?.path} class:badc={waka && !waka.path} aria-hidden="true"></span>
+          <strong>wakatime-cli</strong>
+          <span class="muted">{!waka ? "detecting..." : waka.path ? `found${waka.version ? " - " + waka.version : ""}` : "not found"}</span>
+        </div>
+        <div class="muted small-note">
+          {waka?.path ?? "Install it from wakatime.com/terminal, or from an editor's WakaTime plugin (it installs ~/.wakatime/wakatime-cli)."}
+        </div>
+        {#if waka?.path && !waka.configured}
+          <div class="muted small-note err">No API key found. Add <code>api_key = ...</code> under <code>[settings]</code> in <code>~/.wakatime.cfg</code>.</div>
+        {/if}
+        <div class="trow">
+          <input placeholder="Override path (optional)" bind:value={g.wakatimePath} aria-label="wakatime-cli path override" />
+          <button class="small" onclick={browseWaka}>Browse...</button>
+        </div>
+      </div>
+      <label class="row"><input type="checkbox" bind:checked={g.wakatimeHideNames} /> Hide file names (WakaTime shows only the project and language)</label>
+
       <h3>Leak-check markers</h3>
       {#if leakMarkers === null}
-        <p class="muted small-note">Open a project to see its extra leak markers. They live in <code>book.yaml</code> under <code>leak_markers</code>.</p>
+        <p class="muted small-note">Open a project to see its extra leak markers. They live in <code>book.toml</code> under <code>leak_markers</code>.</p>
       {:else}
-        <p class="muted small-note">Extra strings that must never appear in the student build (one per line). Stored in <code>book.yaml</code> as <code>leak_markers</code>; other keys are preserved.</p>
+        <p class="muted small-note">Extra strings that must never appear in the student build (one per line). Stored in <code>book.toml</code> as <code>leak_markers</code>; other keys are preserved.</p>
         <textarea rows="3" bind:value={markersText} aria-label="Leak markers"></textarea>
-        <div class="trow"><button class="small" onclick={saveMarkers}>Write to book.yaml</button></div>
+        <div class="trow"><button class="small" onclick={saveMarkers}>Write to book.toml</button></div>
       {/if}
     </div>
     <div class="dfoot">

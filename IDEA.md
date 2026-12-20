@@ -34,8 +34,7 @@ The editor exists only to help the author **write, organize, and compile** the b
 ## 2. Project Layout
 
 ```
-book.toml                  # mdbook config: title, metadata, preprocessor
-book.yaml                  # chapter order, parts, edition flags
+book.toml                  # mdbook config + [textbook] table: chapter order, parts, edition flags
 chapters/
   ch02-loops/
     chapter.md             # prose + custom markers
@@ -45,7 +44,7 @@ chapters/
         starter.py
         solution.py
         tests.py           # optional
-snippets/                  # reusable code includes
+code/                      # reusable code includes ({{#include ../code/x.py}}); snippets/ also works
 build/
   student/                 # generated mdbook project
   instructor/              # generated mdbook project
@@ -78,7 +77,7 @@ Either:
 
 ## 4. Editor Features
 
-1. **Chapter tree sidebar** with drag-and-drop ordering that writes back to `book.yaml`.
+1. **Chapter tree sidebar** with drag-and-drop ordering that writes back to `book.toml`.
 2. **Split Markdown editor** with live preview.
 3. **Exercise panel** with tabs for Prompt / Starter / Solution / Tests, and a **Run** button.
 4. **Edition toggle** to preview the page as Student or Instructor.
@@ -114,7 +113,7 @@ Electron remains a fallback if Rust becomes a barrier, at the cost of a larger a
 - **Exercise Run button (optional):** spawns the user's `python` on `starter.py` or `solution.py` with a timeout.
 
 ### Edition build, in order
-1. Generate `SUMMARY.md` from `book.yaml`.
+1. Generate `SUMMARY.md` from `book.toml`.
 2. Copy sources into `build/student/` and `build/instructor/`.
 3. **Student copy:** strip `:::instructor` blocks and omit solution files. This must happen **before** mdbook runs so solutions never reach the search index or page source.
 4. **Instructor copy:** inline solutions (or place them in a collapsible block) and include instructor notes.
@@ -192,7 +191,7 @@ It is cheap, runs offline, and works whether or not split view is open.
 
 | Component | Responsibility |
 |---|---|
-| `ChapterTree` | Drag-and-drop chapter and part ordering; writes `book.yaml` |
+| `ChapterTree` | Drag-and-drop chapter and part ordering; writes `book.toml` |
 | `MarkdownEditor` | CodeMirror 6 editor with live preview |
 | `ExercisePanel` | Prompt / Starter / Solution / Tests tabs and Run button |
 | `BookViewer` | One or two iframes, edition toggle, per-pane status |

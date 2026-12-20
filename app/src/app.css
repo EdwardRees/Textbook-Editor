@@ -100,6 +100,7 @@ button.chapter { width: 100%; text-align: left; background: none; border: none; 
 .ex-note.warn { color: #b7791f; }
 .ex-empty { margin: auto; text-align: center; padding: 16px; }
 .muted { color: var(--muted); }
+.code-panel .ex-main { grid-template-columns: minmax(0, 1fr); }
 .ex-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
 .ex-edit { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
 .code-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }

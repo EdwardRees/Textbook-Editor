@@ -2,6 +2,7 @@
 // the compiler runner (node + bundled cli.mjs) and the mdbook server manager.
 mod runner;
 mod servers;
+mod wakatime;
 
 use serde::Serialize;
 use runner::{RunResult, RunnerState};
@@ -241,6 +242,18 @@ fn server_status(mgr: State<'_, ServerManager>) -> Vec<ServerInfo> {
     mgr.status()
 }
 
+/// Sends one WakaTime heartbeat through `wakatime-cli` (fire and forget).
+#[tauri::command]
+fn wakatime_heartbeat(cli: String, heartbeat: wakatime::Heartbeat) {
+    wakatime::send(&cli, &heartbeat);
+}
+
+/// Whether an API key is available to wakatime-cli (the key itself is never returned).
+#[tauri::command]
+fn wakatime_configured() -> bool {
+    wakatime::is_configured()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -259,7 +272,9 @@ pub fn run() {
             start_server,
             stop_server,
             stop_all_servers,
-            server_status
+            server_status,
+            wakatime_heartbeat,
+            wakatime_configured
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

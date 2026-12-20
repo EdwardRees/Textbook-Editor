@@ -4,6 +4,7 @@ import { homeDir } from "@tauri-apps/api/path";
 import { pythonCandidates } from "./exerciseModel.ts";
 import { cleanVersion, TOOL_NAMES, type ToolName, type ToolPaths, type ToolStatus } from "./settings.ts";
 import { toolCandidates } from "./viewer.ts";
+import { wakatimeCandidates } from "./wakatime.ts";
 
 async function home(): Promise<string> {
   try { return (await homeDir()).replace(/\/$/, ""); } catch { return ""; }
@@ -36,4 +37,31 @@ export async function detectAll(overrides: ToolPaths): Promise<ToolStatus[]> {
 
 export async function bundledCompiler(): Promise<{ ok: boolean; text: string }> {
   try { return { ok: true, text: await invoke<string>("compiler_path") }; } catch (e) { return { ok: false, text: String(e) }; }
+}
+
+export interface WakaTimeStatus {
+  path: string | null;
+  version: string | null;
+  /** an API key is available to wakatime-cli (the key itself is never read by the app) */
+  configured: boolean;
+}
+
+/** wakatime-cli is optional, so it is detected on its own and never counts as a "missing tool". */
+export async function detectWakaTime(override?: string): Promise<WakaTimeStatus> {
+  const h = await home();
+  let path: string | null = null;
+  try {
+    path = await invoke<string | null>("find_executable", { name: "wakatime-cli", candidates: wakatimeCandidates(h, override) });
+  } catch { path = null; }
+  let version: string | null = null;
+  if (path) {
+    try { version = cleanVersion(await invoke<string | null>("tool_version", { path })); } catch { version = null; }
+  }
+  let configured = false;
+  try { configured = await invoke<boolean>("wakatime_configured"); } catch { configured = false; }
+  return { path, version, configured };
+}
+
+export function sendHeartbeat(cli: string, heartbeat: unknown): Promise<unknown> {
+  return invoke("wakatime_heartbeat", { cli, heartbeat });
 }

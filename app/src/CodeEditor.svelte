@@ -9,10 +9,12 @@
   interface Props {
     /** Initial content; the parent re-keys this component per file. */
     initial: string;
-    language: "markdown" | "python";
+    language: "markdown" | "python" | "text";
     onsave: (text: string) => Promise<void>;
+    /** file activity for time tracking: on open, on every edit, and (write = true) on save */
+    onactivity?: (write: boolean) => void;
   }
-  let { initial, language, onsave }: Props = $props();
+  let { initial, language, onsave, onactivity }: Props = $props();
 
   const DEBOUNCE_MS = 800;
   let host: HTMLDivElement;
@@ -39,6 +41,7 @@
     status = "saving";
     try {
       await saveAtMount(snapshot);
+      onactivity?.(true);
       if (view && view.state.doc.toString() === snapshot) {
         dirty = false;
         status = "saved";
@@ -54,6 +57,7 @@
   }
 
   onMount(() => {
+    onactivity?.(false);
     view = new EditorView({
       parent: host,
       state: EditorState.create({
@@ -61,11 +65,12 @@
         extensions: [
           basicSetup,
           EditorView.lineWrapping,
-          language === "python" ? python() : markdown(),
+          ...(language === "python" ? [python()] : language === "markdown" ? [markdown()] : []),
           keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void flush(), true) }]),
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) return;
             dirty = true;
+            onactivity?.(false);
             status = "unsaved";
             clearTimeout(timer);
             timer = setTimeout(() => void flush(), DEBOUNCE_MS);

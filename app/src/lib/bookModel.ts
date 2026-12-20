@@ -1,5 +1,6 @@
-// Pure logic for book.yaml editing: no DOM, no Tauri. Unit-tested via node:test.
-import YAML from "yaml";
+// Pure logic for editing book.toml (mdBook's config, plus our own [textbook] table): no DOM, no Tauri.
+// Unit-tested via node:test.
+import { parse, stringify } from "smol-toml";
 
 export interface Part {
   title?: string;
@@ -11,50 +12,76 @@ export interface ChapterRef {
   index: number;
 }
 
+type Table = Record<string, any>;
+
+function parseDoc(text: string): Table {
+  return parse(text) as Table;
+}
+
+function textbookOf(doc: Table): Table {
+  const t = doc.textbook;
+  return t && typeof t === "object" && !Array.isArray(t) ? t : {};
+}
+
 export function parseParts(text: string): Part[] {
-  const raw = YAML.parse(text) ?? {};
-  if (Array.isArray(raw.parts)) {
-    return raw.parts.map((p: any) => ({
+  const tb = textbookOf(parseDoc(text));
+  if (Array.isArray(tb.parts)) {
+    return tb.parts.map((p: any) => ({
       ...(p?.title ? { title: String(p.title) } : {}),
       chapters: (p?.chapters ?? []).map(String),
     }));
   }
-  return [{ chapters: (raw.chapters ?? []).map(String) }];
+  return [{ chapters: (tb.chapters ?? []).map(String) }];
 }
 
+/** The book title is mdBook's own `[book] title`. */
 export function parseTitle(text: string): string {
-  const raw = YAML.parse(text) ?? {};
-  return String(raw.title ?? "Untitled Book");
+  const book = parseDoc(text).book;
+  return String(book?.title ?? "Untitled Book");
+}
+
+/** Table name of a `[a.b]` / `[[a.b]]` header line, or null if the line is not a table header. */
+function headerTable(line: string): string | null {
+  const m = line.match(/^\s*\[\[?\s*([^\[\]]+?)\s*\]\]?\s*(#.*)?$/);
+  return m ? m[1] : null;
+}
+
+const isTextbookHeader = (name: string) => /^["']?textbook["']?(\s*\.|$)/.test(name);
+
+/**
+ * Replace every `[textbook]`, `[textbook.*]` and `[[textbook.*]]` section of `originalText` with a freshly generated
+ * one (or drop it if `textbook` is empty). Everything else, including mdBook's own tables and all comments outside
+ * the textbook sections, is kept byte for byte.
+ */
+function replaceTextbook(originalText: string, textbook: Table): string {
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of originalText.split("\n")) {
+    const name = headerTable(line);
+    if (name !== null) skipping = isTextbookHeader(name);
+    if (!skipping) kept.push(line);
+  }
+  const base = kept.join("\n").replace(/\s+$/, "");
+  if (!Object.keys(textbook).length) return base ? base + "\n" : "";
+  const section = stringify({ textbook }).trim();
+  return base ? `${base}\n\n${section}\n` : `${section}\n`;
 }
 
 /**
- * Write `parts` back into the original book.yaml text, preserving every other
- * key (title, leak_markers, ...) and comments. A flat `chapters:` file stays
- * flat as long as it is a single untitled part.
+ * Write `parts` back into the original book.toml text, preserving everything outside the `[textbook]` tables.
+ * A flat `chapters = [...]` stays flat as long as it is a single untitled part.
  */
 export function serializeParts(originalText: string, parts: Part[]): string {
-  const doc = YAML.parseDocument(originalText);
-  if (doc.contents == null || !YAML.isMap(doc.contents)) {
-    doc.contents = doc.createNode({}) as any;
-  }
-  const hadParts = doc.has("parts");
-  const flat = !hadParts && parts.length === 1 && !parts[0].title;
-  const chaptersNode = (list: string[]) => {
-    const seq = doc.createNode(list) as YAML.YAMLSeq;
-    seq.flow = true;
-    return seq;
-  };
-  if (flat) {
-    doc.set("chapters", chaptersNode(parts[0].chapters));
+  const tb = { ...textbookOf(parseDoc(originalText)) };
+  const hadParts = Array.isArray(tb.parts);
+  delete tb.parts;
+  delete tb.chapters;
+  if (!hadParts && parts.length === 1 && !parts[0].title) {
+    tb.chapters = [...parts[0].chapters];
   } else {
-    doc.delete("chapters");
-    const seq = doc.createNode(
-      parts.map((p) => (p.title ? { title: p.title, chapters: [] } : { chapters: [] })),
-    ) as YAML.YAMLSeq<YAML.YAMLMap>;
-    seq.items.forEach((item, i) => item.set("chapters", chaptersNode(parts[i].chapters)));
-    doc.set("parts", seq);
+    tb.parts = parts.map((p) => (p.title ? { title: p.title, chapters: [...p.chapters] } : { chapters: [...p.chapters] }));
   }
-  return doc.toString();
+  return replaceTextbook(originalText, tb);
 }
 
 const clone = (parts: Part[]): Part[] => parts.map((p) => ({ ...p, chapters: [...p.chapters] }));
@@ -130,22 +157,18 @@ export function newChapterMarkdown(title: string): string {
 
 export function parseLeakMarkers(text: string): string[] {
   try {
-    const raw = YAML.parse(text) ?? {};
-    return Array.isArray(raw.leak_markers) ? raw.leak_markers.map(String) : [];
+    const lm = textbookOf(parseDoc(text)).leak_markers;
+    return Array.isArray(lm) ? lm.map(String) : [];
   } catch {
     return [];
   }
 }
 
-/** Replaces `leak_markers` in book.yaml text, preserving every other key and comment. Empty list removes the key. */
+/** Replaces `textbook.leak_markers` in book.toml text, preserving everything else. Empty list removes the key. */
 export function setLeakMarkers(originalText: string, markers: string[]): string {
-  const doc = YAML.parseDocument(originalText);
-  if (doc.contents == null || !YAML.isMap(doc.contents)) doc.contents = doc.createNode({}) as any;
+  const tb = { ...textbookOf(parseDoc(originalText)) };
   const list = markers.map((m) => m.trim()).filter(Boolean);
-  if (list.length) {
-    const seq = doc.createNode(list) as YAML.YAMLSeq;
-    seq.flow = true;
-    doc.set("leak_markers", seq);
-  } else doc.delete("leak_markers");
-  return doc.toString();
+  if (list.length) tb.leak_markers = list;
+  else delete tb.leak_markers;
+  return replaceTextbook(originalText, tb);
 }

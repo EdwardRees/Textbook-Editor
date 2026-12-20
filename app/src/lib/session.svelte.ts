@@ -167,7 +167,7 @@ export class ViewerSession {
   }
 
   // ---- validation --------------------------------------------------------------------------
-  /** Debounced; call after anything that changes the project (saves, book.yaml edits). */
+  /** Debounced; call after anything that changes the project (saves, book.toml edits). */
   requestValidation() { if (this.root) this.validator.request(); }
   requestValidationNow(): Promise<void> { return this.validator.flush(); }
 

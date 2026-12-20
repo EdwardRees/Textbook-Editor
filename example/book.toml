@@ -2,3 +2,10 @@
 title = "Python Through Projects"
 authors = ["Author"]
 language = "en"
+
+[textbook]
+leak_markers = ["INSTRUCTOR-ONLY"]
+
+[[textbook.parts]]
+title = "Foundations"
+chapters = ["ch01-intro", "ch02-loops"]

@@ -1,8 +1,9 @@
 // Thin wrappers over the Tauri dialog + fs plugins.
 import { open } from "@tauri-apps/plugin-dialog";
-import { exists, mkdir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { exists, mkdir, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { join } from "@tauri-apps/api/path";
 import { extractTitle, newChapterMarkdown } from "./bookModel.ts";
+import { CODE_DIR, sortFiles } from "./codeModel.ts";
 
 const LAST_KEY = "textbook-editor:last-project";
 
@@ -27,21 +28,21 @@ export async function pickProjectFolder(): Promise<string | null> {
   return typeof r === "string" ? r : null;
 }
 
-/** Reads book.yaml; throws a user-readable Error if it is missing. */
+/** Reads book.toml; throws a user-readable Error if it is missing. */
 export async function readBook(root: string): Promise<string> {
-  const file = await join(root, "book.yaml");
+  const file = await join(root, "book.toml");
   let ok = false;
   try {
     ok = await exists(file);
   } catch (e) {
     throw new Error(`Cannot access ${root}: ${e}. Try choosing the folder again.`);
   }
-  if (!ok) throw new Error(`No book.yaml found in ${root}. Choose the project folder that contains book.yaml.`);
+  if (!ok) throw new Error(`No book.toml found in ${root}. Choose the project folder that contains book.toml.`);
   return readTextFile(file);
 }
 
 export async function writeBook(root: string, text: string): Promise<void> {
-  await writeTextFile(await join(root, "book.yaml"), text);
+  await writeTextFile(await join(root, "book.toml"), text);
 }
 
 const chapterFile = (root: string, slug: string) => join(root, "chapters", slug, "chapter.md");
@@ -70,4 +71,37 @@ export async function chapterTitle(root: string, slug: string): Promise<string> 
   } catch {
     return slug;
   }
+}
+
+// ---- code/ folder (reusable snippets) --------------------------------------------------------------
+const codePath = (root: string, rel: string) => join(root, CODE_DIR, ...rel.split("/"));
+
+/** All files under code/ as relative paths (forward slashes); hidden entries are skipped. Missing folder = empty. */
+export async function listCodeFiles(root: string): Promise<string[]> {
+  const base = await join(root, CODE_DIR);
+  if (!(await exists(base))) return [];
+  const out: string[] = [];
+  const walk = async (rel: string) => {
+    for (const e of await readDir(rel ? await codePath(root, rel) : base)) {
+      if (e.name.startsWith(".")) continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory) await walk(r);
+      else if (e.isFile) out.push(r);
+    }
+  };
+  await walk("");
+  return sortFiles(out);
+}
+
+export async function readCodeFile(root: string, rel: string): Promise<string | null> {
+  const p = await codePath(root, rel);
+  return (await exists(p)) ? readTextFile(p) : null;
+}
+
+export async function writeCodeFile(root: string, rel: string, text: string): Promise<void> {
+  const p = await codePath(root, rel);
+  const i = rel.lastIndexOf("/");
+  if (i > 0) await mkdir(await codePath(root, rel.slice(0, i)), { recursive: true });
+  else await mkdir(await join(root, CODE_DIR), { recursive: true });
+  await writeTextFile(p, text);
 }
