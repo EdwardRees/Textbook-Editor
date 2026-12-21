@@ -54,7 +54,7 @@ export interface JumpTarget {
  * `knownSlugs` (the chapters in the tree) limits targets to ones the UI can open (orphans cannot be opened).
  */
 export function jumpTarget(issue: Issue, knownSlugs: string[]): JumpTarget | null {
-  const m = /^chapters\/([^/]+)(?:\/exercises\/([^/]+)(?:\/.*)?|\/([^/]+)\.md)?$/.exec(issue.file ?? "");
+  const m = /^chapters\/([^/]+)(?:\/exercises\/([^/]+)(?:\/.*)?|\/(.+)\.md)?$/.exec(issue.file ?? "");
   if (!m || !knownSlugs.includes(m[1])) return null;
   if (m[2]) return { slug: m[1], exercise: m[2] };
   if (m[3] && m[3] !== "chapter") return { slug: m[1], section: m[3] };

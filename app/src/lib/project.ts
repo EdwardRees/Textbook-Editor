@@ -80,7 +80,7 @@ export async function createChapter(root: string, slug: string, title: string): 
 }
 
 // ---- sections: chapters/<slug>/<name>.md ----------------------------------------------------------
-const sectionFile = (root: string, slug: string, name: string) => join(root, "chapters", slug, `${name}.md`);
+const sectionFile = (root: string, slug: string, name: string) => join(root, "chapters", slug, ...`${name}.md`.split("/"));
 
 export async function readSection(root: string, slug: string, name: string): Promise<string | null> {
   const f = await sectionFile(root, slug, name);
@@ -92,13 +92,14 @@ export async function writeSection(root: string, slug: string, name: string, tex
 }
 
 /** Creates chapters/<slug>/<name>.md for a new section titled `title` without overwriting any existing file. */
-export async function createSection(root: string, slug: string, title: string, taken: string[]): Promise<{ name: string; text: string }> {
+export async function createSection(root: string, slug: string, title: string, taken: string[], parent: string | null = null): Promise<{ name: string; text: string }> {
   const used = [...taken];
-  let name = newSectionName(title, used);
+  let name = newSectionName(title, used, parent);
   while (await exists(await sectionFile(root, slug, name))) {
     used.push(name);
-    name = newSectionName(title, used);
+    name = newSectionName(title, used, parent);
   }
+  if (parent) await mkdir(await join(root, "chapters", slug, ...parent.split("/")), { recursive: true });
   const text = newChapterMarkdown(title);
   await writeTextFile(await sectionFile(root, slug, name), text);
   return { name, text };
@@ -120,7 +121,8 @@ export async function sectionTitle(root: string, slug: string, name: string): Pr
 export async function startPage(root: string, slug: string, section: string | null, title: string): Promise<string> {
   const f = await (section ? sectionFile(root, slug, section) : chapterFile(root, slug));
   if (await exists(f)) return readTextFile(f);
-  await mkdir(await join(root, "chapters", slug), { recursive: true });
+  const dir = section ? section.split("/").slice(0, -1) : [];
+  await mkdir(await join(root, "chapters", slug, ...dir), { recursive: true });
   const text = newChapterMarkdown(title);
   await writeTextFile(f, text);
   return text;
