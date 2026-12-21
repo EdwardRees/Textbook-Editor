@@ -9,7 +9,11 @@ export interface GitOutput { stdout: string; stderr: string; code: number | null
 export type GitRunner = (args: string[], o: { cwd: string; timeoutSecs: number }) => Promise<GitOutput>; // rejects only if git cannot start
 export interface RepoRef { cwd: string; root: string; prefix: string; gitDir: string; label: string } // prefix "" or "sub/dir/"; label "Book" or "build/student"
 export interface FileChange extends Change { bookPath: string } // path relative to RepoRef.cwd
-export interface RepoStatus { branch: BranchInfo; changes: FileChange[]; hidden: number; outside: number; operation: string | null; trackedNested: string[] }
+export interface RepoStatus {
+  branch: BranchInfo; changes: FileChange[]; hidden: number; outside: number; operation: string | null; trackedNested: string[];
+  /** untracked nested repositories inside the book (outside the build/<edition> tabs), book-relative, no trailing "/" */
+  embeddedRepos: string[];
+}
 export type GitResult = { ok: true; message: string } | { ok: false; message: string };
 
 const T_READ = 15;
@@ -69,11 +73,14 @@ export class GitClient {
     const dirs = excludeDirs.map((d) => d.replace(/\/+$/, "")).filter(Boolean);
     const excluded = (p: string) => dirs.some((d) => p === d || p.startsWith(d + "/"));
     const inBook: FileChange[] = [];
+    const embeddedRepos: string[] = [];
     let outside = 0;
     for (const c of changes) {
       if (!c.path.startsWith(repo.prefix)) { outside++; continue; }
       const bookPath = c.path.slice(repo.prefix.length);
-      if (excluded(bookPath)) continue;
+      if (excluded(bookPath)) continue; // a build/<edition> repo: it has its own tab
+      // With -uall an untracked nested repo is one "sub/" entry; committing it would add a broken gitlink.
+      if (bookPath.endsWith("/")) { embeddedRepos.push(bookPath.replace(/\/+$/, "")); continue; }
       inBook.push({ ...c, bookPath });
     }
     const { shown, hidden } = capList(inBook);
@@ -82,7 +89,7 @@ export class GitClient {
       const ls = await this.git(repo, ["--literal-pathspecs", "ls-files", "-z", "--", repo.prefix + d], T_READ);
       if (ls.code === 0 && ls.stdout.length > 0) trackedNested.push(d);
     }
-    return { branch, changes: shown, hidden, outside, operation: await this.operation(repo.gitDir), trackedNested };
+    return { branch, changes: shown, hidden, outside, operation: await this.operation(repo.gitDir), trackedNested, embeddedRepos };
   }
 
   async diff(repo: RepoRef, change: FileChange): Promise<string> {
@@ -113,15 +120,23 @@ export class GitClient {
     const inBook = (p: string | undefined): p is string => !!p && p.startsWith(repo.prefix);
     const picked = changes.filter((c) => inBook(c.path));
     if (!picked.length) return { ok: false, message: "No changes in this book are selected." };
+    const conflicted = picked.find((c) => c.kind === "conflicted");
+    if (conflicted) return { ok: false, message: `${conflicted.path} has a merge conflict. Resolve it in the terminal before you commit it.` };
+    const embedded = picked.find((c) => c.path.endsWith("/"));
+    if (embedded) return { ok: false, message: `${embedded.path} is a separate repository and cannot be committed here.` };
     // `add` only paths with working-tree changes: a staged rename's origPath or a `git rm`ed file
     // exists in neither the index nor the work tree, and git rejects such a pathspec.
     const toAdd = uniq(picked.filter((c) => c.unstaged).map((c) => c.path));
     // `commit -- <paths>` commits exactly these paths, never the rest of the index.
-    const toCommit = uniq(picked.flatMap((c) => [c.path, c.origPath]).filter(inBook));
+    let toCommit = uniq(picked.flatMap((c) => [c.path, c.origPath]).filter(inBook));
     try {
       if (toAdd.length) {
         const add = await this.git(repo, ["--literal-pathspecs", "add", "-A", "--", ...toAdd], T_COMMIT);
         if (add.code !== 0) return { ok: false, message: describeFailure(add) };
+        // A staged add since deleted from disk ("AD") is now in neither the index nor HEAD, and git would
+        // reject its pathspec; drop such paths so the rest commits.
+        toCommit = await this.known(repo, toCommit);
+        if (!toCommit.length) return { ok: false, message: "Nothing left to commit: the selected files no longer exist." };
       }
       const out = await this.git(
         repo,
@@ -134,6 +149,20 @@ export class GitClient {
     } catch (e) {
       return { ok: false, message: String(e) };
     }
+  }
+
+  /** The subset of `paths` present in the index or in HEAD. */
+  private async known(repo: RepoRef, paths: string[]): Promise<string[]> {
+    const found = new Set<string>();
+    const ls = await this.git(repo, ["--literal-pathspecs", "ls-files", "-z", "--full-name", "--", ...paths], T_READ);
+    if (ls.code !== 0) throw new Error(describeFailure(ls));
+    for (const p of ls.stdout.split("\0")) if (p) found.add(p);
+    if (await this.hasCommits(repo)) {
+      const tree = await this.git(repo, ["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD", "--", ...paths], T_READ);
+      if (tree.code !== 0) throw new Error(describeFailure(tree));
+      for (const p of tree.stdout.split("\0")) if (p) found.add(p);
+    }
+    return paths.filter((p) => found.has(p));
   }
 
   private async upstream(repo: RepoRef): Promise<string | null> {
@@ -173,7 +202,7 @@ export class GitClient {
 
   async log(repo: RepoRef, n = 20): Promise<Commit[]> {
     if (!(await this.hasCommits(repo))) return [];
-    const out = await this.git(repo, ["log", "--no-color", `-n${Math.max(1, Math.floor(n))}`, LOG_FORMAT], T_READ);
+    const out = await this.git(repo, ["-c", "log.showSignature=false", "log", "--no-color", `-n${Math.max(1, Math.floor(n))}`, LOG_FORMAT], T_READ);
     if (out.code !== 0) throw new Error(describeFailure(out));
     return parseLog(out.stdout);
   }

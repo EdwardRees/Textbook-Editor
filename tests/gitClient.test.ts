@@ -120,10 +120,24 @@ test("status: excludeDirs drops a nested repo's entry; trackedNested reports tra
   write(d, { "chapter.md": "c" });
   const repo = await repoOf(d);
   const plain = await client().status(repo);
-  assert.ok(plain.changes.some((c) => c.bookPath.startsWith("build/student")), JSON.stringify(plain.changes));
+  assert.ok(!plain.changes.some((c) => c.bookPath.startsWith("build/student")), JSON.stringify(plain.changes));
+  assert.deepEqual(plain.embeddedRepos, ["build/student"]); // without excludeDirs it is just an embedded repo
   const s = await client().status(repo, ["build/student", "build/instructor"]);
   assert.deepEqual(s.changes.map((c) => c.bookPath), ["chapter.md"]);
   assert.deepEqual(s.trackedNested, ["build/instructor"]);
+  assert.deepEqual(s.embeddedRepos, [], "build repos have their own tab, so they are not reported as embedded");
+});
+
+test("status: an untracked nested repo outside build/ is not listed as a change but reported in embeddedRepos", async () => {
+  const d = makeRepo({ "lib/book/book.toml": "x" });
+  makeRepo({ "n.md": "n" }, join(d, "lib/book/sub"));
+  makeRepo({ "o.md": "o" }, join(d, "elsewhere"));
+  write(d, { "lib/book/chapter.md": "c" });
+  const repo = await repoOf(join(d, "lib/book"));
+  const s = await client().status(repo);
+  assert.deepEqual(s.changes.map((c) => c.bookPath), ["chapter.md"]);
+  assert.deepEqual(s.embeddedRepos, ["sub"]);
+  assert.equal(s.outside, 1);
 });
 
 test("status: 600 untracked files -> 500 listed, hidden 100", async () => {
@@ -218,6 +232,93 @@ test("commit: a rename (git mv) is committed as R", async () => {
   assert.equal(r.ok, true, r.message);
   assert.match(git(d, "show", "--name-status", "--format=", "HEAD"), /^R\d*\told name\.md\tnew name\.md$/m);
   assert.equal(git(d, "status", "--porcelain").trim(), "");
+});
+
+function conflictedRepo(): string {
+  // a.md conflicted with no operation in progress (git stash pop), b.md modified
+  const d = makeRepo({ "a.md": "a\n", "b.md": "b\n" });
+  write(d, { "a.md": "a1\n" });
+  git(d, "stash", "-q");
+  write(d, { "a.md": "a2\n" });
+  git(d, "commit", "-q", "-am", "two");
+  try { git(d, "stash", "pop", "-q"); } catch { /* exits 1 on conflict */ }
+  write(d, { "b.md": "b2\n" });
+  return d;
+}
+
+test("commit: a conflicted change (no operation in progress) is refused without running git", async () => {
+  const d = conflictedRepo();
+  const sp = spy();
+  const c = client(noOp, sp.run);
+  const repo = await repoOf(d, c);
+  const s = await c.status(repo);
+  assert.equal(s.operation, null);
+  assert.equal(byPath(s.changes, "a.md")?.kind, "conflicted");
+  sp.calls.length = 0;
+  const r = await c.commit(repo, s.changes, "with conflict");
+  assert.equal(r.ok, false);
+  assert.match(r.message, /conflict/i);
+  assert.match(r.message, /terminal/i);
+  assert.ok(!sp.calls.some((a) => a.includes("commit") || a.includes("add")), JSON.stringify(sp.calls));
+  assert.equal(commitCount(d), 2);
+  assert.match(git(d, "status", "--porcelain"), /^UU a\.md$/m);
+});
+
+test("commit: other changes still commit while an unpicked file is conflicted", async () => {
+  const d = conflictedRepo();
+  const c = client();
+  const repo = await repoOf(d, c);
+  const s = await c.status(repo);
+  const r = await c.commit(repo, s.changes.filter((x) => x.kind !== "conflicted"), "just b");
+  assert.equal(r.ok, true, r.message);
+  assert.deepEqual(headFiles(d), ["b.md"]);
+  assert.match(git(d, "status", "--porcelain"), /^UU a\.md$/m);
+});
+
+test("commit: a picked embedded repo (path ending in /) is refused, no gitlink is created", async () => {
+  const d = makeRepo({ "a.md": "a" });
+  makeRepo({ "n.md": "n" }, join(d, "sub"));
+  write(d, { "a.md": "a2" });
+  const sp = spy();
+  const c = client(noOp, sp.run);
+  const repo = await repoOf(d, c);
+  const fake: FileChange = { path: "sub/", bookPath: "sub/", kind: "untracked", staged: false, unstaged: true };
+  const a = byPath((await c.status(repo)).changes, "a.md");
+  assert.ok(a);
+  sp.calls.length = 0;
+  const r = await c.commit(repo, [a, fake], "with sub");
+  assert.equal(r.ok, false);
+  assert.match(r.message, /separate repository/i);
+  assert.ok(!sp.calls.some((x) => x.includes("commit") || x.includes("add")), JSON.stringify(sp.calls));
+  assert.equal(commitCount(d), 1);
+});
+
+test("commit: a staged add deleted from disk (AD) is dropped and the rest commits", async () => {
+  const d = makeRepo({ "a.md": "a" });
+  write(d, { "tmp.md": "t", "a.md": "a2" });
+  git(d, "add", "tmp.md");
+  unlinkSync(join(d, "tmp.md"));
+  const c = client();
+  const repo = await repoOf(d, c);
+  const s = await c.status(repo);
+  assert.ok(byPath(s.changes, "tmp.md"), JSON.stringify(s.changes));
+  const r = await c.commit(repo, s.changes, "skip vanished");
+  assert.equal(r.ok, true, r.message);
+  assert.deepEqual(headFiles(d), ["a.md"]);
+  assert.equal(git(d, "status", "--porcelain").trim(), "");
+});
+
+test("commit: only an AD entry picked gives a clear failure and no commit", async () => {
+  const d = makeRepo({ "a.md": "a" });
+  write(d, { "tmp.md": "t" });
+  git(d, "add", "tmp.md");
+  unlinkSync(join(d, "tmp.md"));
+  const c = client();
+  const repo = await repoOf(d, c);
+  const r = await c.commit(repo, (await c.status(repo)).changes, "nothing");
+  assert.equal(r.ok, false);
+  assert.match(r.message, /nothing left to commit/i);
+  assert.equal(commitCount(d), 1);
 });
 
 test("commit: empty or whitespace message refused without committing", async () => {
@@ -468,4 +569,18 @@ test("log: newest first, default limit 20, n respected", async () => {
   assert.equal(log.length, 20);
   assert.equal(log[0].subject, "c22");
   assert.equal((await c.log(repo, 3)).length, 3);
+});
+
+test("log: runs with log.showSignature=false so signature output cannot corrupt parsing", async () => {
+  const d = makeRepo({ "a.md": "0" });
+  const sp = spy();
+  const c = client(noOp, sp.run);
+  const repo = await repoOf(d, c);
+  git(d, "config", "log.showSignature", "true");
+  assert.equal((await c.log(repo)).length, 1);
+  const call = sp.calls.find((a) => a.includes("log"));
+  assert.ok(call);
+  const i = call.indexOf("log");
+  const cfg = call.findIndex((x, j) => j > 0 && call[j - 1] === "-c" && x === "log.showSignature=false");
+  assert.ok(cfg >= 0 && cfg < i, JSON.stringify(call));
 });

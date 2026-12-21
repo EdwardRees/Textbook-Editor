@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  LOG_FORMAT, capList, describeFailure, friendlyLabel, gitCandidates, parseLog, parseStatusV2,
+  LOG_FORMAT, capList, committable, describeFailure, friendlyLabel, gitCandidates, parseLog, parseStatusV2,
 } from "../app/src/lib/gitModel.ts";
 
 const OID = "a".repeat(40);
@@ -95,4 +95,12 @@ test("describeFailure", () => {
   assert.equal(describeFailure({ stderr: " fatal: no \n", stdout: "o", code: 128, timedOut: false }), "fatal: no");
   assert.equal(describeFailure({ stderr: "", stdout: " out \n", code: 1, timedOut: false }), "out");
   assert.equal(describeFailure({ stderr: "", stdout: "", code: 3, timedOut: false }), "git exited with code 3");
+});
+
+test("committable: conflicted entries and embedded repos (path ending in /) cannot be ticked", () => {
+  const c = (path: string, kind: "modified" | "conflicted" | "untracked") => ({ path, kind, staged: false, unstaged: true });
+  assert.equal(committable(c("a.md", "modified")), true);
+  assert.equal(committable(c("n.md", "untracked")), true);
+  assert.equal(committable(c("a.md", "conflicted")), false);
+  assert.equal(committable(c("sub/", "untracked")), false);
 });

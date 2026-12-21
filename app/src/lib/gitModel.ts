@@ -2,6 +2,11 @@
 
 export type ChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted" | "typechange";
 export interface Change { path: string; origPath?: string; kind: ChangeKind; staged: boolean; unstaged: boolean } // paths repo-root-relative
+/** Whether a change may be ticked and committed from the panel: conflicted files must be resolved in the terminal,
+ * and an untracked nested repository (porcelain path ending in "/") would be committed as a broken gitlink. */
+export function committable(c: Change): boolean {
+  return c.kind !== "conflicted" && !c.path.endsWith("/");
+}
 export interface BranchInfo { head: string | null; detached: boolean; oid: string | null; upstream: string | null; ahead: number; behind: number }
 
 function kindOf(code: string): ChangeKind {
