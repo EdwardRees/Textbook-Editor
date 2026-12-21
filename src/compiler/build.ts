@@ -15,7 +15,7 @@ export interface BuildOptions {
   mdbook?: boolean;
   mdbookPath?: string;
   /**
-   * Wipe build/<edition> first (default true). With `clean: false` generated files are overwritten
+   * Wipe build/<edition> first (default true; a top-level `.git` is kept). With `clean: false` generated files are overwritten
    * in place (only when their content changed) and stale generated files are removed, so a running
    * `mdbook serve` keeps its watch directory.
    */
@@ -245,6 +245,26 @@ export function validate(root: string): Issue[] {
   return issues;
 }
 
+/**
+ * Empties `dir` except a top-level `.git` (directory or worktree/submodule file), so a clean build never
+ * destroys a repository the user keeps in build/<edition>. Anything that is not a real directory is removed.
+ */
+function wipeKeepingGit(dir: string) {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(dir);
+  } catch {
+    return; // missing
+  }
+  if (!st.isDirectory()) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return;
+  }
+  for (const e of fs.readdirSync(dir)) {
+    if (e !== ".git") fs.rmSync(path.join(dir, e), { recursive: true, force: true });
+  }
+}
+
 export function build(opts: BuildOptions): BuildResult {
   const { root } = opts;
   const log = opts.log ?? (() => {});
@@ -263,8 +283,8 @@ export function build(opts: BuildOptions): BuildResult {
   for (const edition of editions) {
     const out = path.join(root, "build", edition);
     const clean = opts.clean !== false;
-    // Default: wipe the whole edition so stale solutions can never linger.
-    if (clean) fs.rmSync(out, { recursive: true, force: true });
+    // Default: wipe the whole edition so stale solutions can never linger (a nested repo's .git is kept).
+    if (clean) wipeKeepingGit(out);
     const src = path.join(out, "src");
     fs.mkdirSync(src, { recursive: true });
     fs.writeFileSync(path.join(out, "book.toml"), stripTextbook(fs.readFileSync(tomlPath, "utf8")));

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { build, leakCheck, processChapter, validate } from "../src/compiler/index.ts";
+import { git } from "./helpers/nodeGitRunner.ts";
 
 const example = path.resolve("example");
 const tmpProject = () => {
@@ -282,4 +283,40 @@ test("nested sections: build writes nested pages, SUMMARY indents, prunes stale 
   assert.ok(!fs.existsSync(path.join(out, "ch01-intro/a/x.md")));
   assert.ok(!fs.existsSync(path.join(out, "ch01-intro/a")));
   assert.ok(fs.existsSync(path.join(out, "ch01-intro/a.md")));
+});
+
+test("clean build keeps a nested build/<edition> .git directory (and its commits) but removes stale files", () => {
+  const root = tmpProject();
+  build({ root, mdbook: false });
+  const stud = path.join(root, "build/student");
+  git(stud, "init", "-q", "-b", "main");
+  git(stud, "add", "-A");
+  git(stud, "commit", "-q", "-m", "published");
+  const head = git(stud, "rev-parse", "HEAD").trim();
+  fs.writeFileSync(path.join(stud, "src/stale.md"), "result += n");
+  fs.writeFileSync(path.join(stud, "stale.txt"), "x");
+  const r = build({ root, mdbook: false });
+  assert.ok(r.ok, JSON.stringify(r.issues));
+  assert.ok(fs.statSync(path.join(stud, ".git")).isDirectory());
+  assert.equal(git(stud, "rev-parse", "HEAD").trim(), head);
+  assert.ok(!fs.existsSync(path.join(stud, "src/stale.md")));
+  assert.ok(!fs.existsSync(path.join(stud, "stale.txt")));
+  assert.ok(fs.existsSync(path.join(stud, "src/SUMMARY.md")));
+  assert.ok(fs.existsSync(path.join(stud, "book.toml")));
+});
+
+test("clean build keeps a .git file (worktree/submodule style); works when build/<edition> is missing or plain", () => {
+  const root = tmpProject();
+  const stud = path.join(root, "build/student");
+  const inst = path.join(root, "build/instructor");
+  assert.ok(build({ root, mdbook: false }).ok); // build/ does not exist yet
+  fs.writeFileSync(path.join(stud, ".git"), "gitdir: /elsewhere/.git/worktrees/student\n");
+  fs.writeFileSync(path.join(stud, "stale.txt"), "x");
+  fs.writeFileSync(path.join(inst, "stale.txt"), "x"); // plain dir, no .git
+  assert.ok(build({ root, mdbook: false }).ok);
+  assert.equal(fs.readFileSync(path.join(stud, ".git"), "utf8"), "gitdir: /elsewhere/.git/worktrees/student\n");
+  assert.ok(!fs.existsSync(path.join(stud, "stale.txt")));
+  assert.ok(!fs.existsSync(path.join(inst, "stale.txt")));
+  assert.ok(!fs.existsSync(path.join(inst, ".git")));
+  assert.ok(fs.existsSync(path.join(inst, "src/SUMMARY.md")));
 });

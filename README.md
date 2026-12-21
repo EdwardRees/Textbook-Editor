@@ -140,7 +140,8 @@ apply; commands never prompt, and if git needs interactive auth it fails with gi
 - Per repo: branch, ahead/behind, changed files (tick the ones to commit), read-only diff, commit with a message, push,
   pull and recent history. Status refreshes on open, after each action, on window focus and with the refresh button.
 - If `build/student` or `build/instructor` are their own repositories, each is listed separately and pushes/pulls on its
-  own. If `build/` belongs to the book's repo, its files are just ordinary changes.
+  own. If `build/` belongs to the book's repo, its files are just ordinary changes. A build regenerates everything in
+  `build/<edition>/` but keeps its `.git`, so such a repo and its unpushed commits survive every build.
 - Pull is fast-forward only (`git pull --ff-only`). Push never sets an upstream: with none, it tells you to set one in the
   terminal. Editors are locked while a pull runs.
 - Not offered: discard/reset, branches, merge/rebase, stash, conflict resolution, remotes, `git init`. Use a terminal.
@@ -154,7 +155,7 @@ chapters/<slug>/<name>.md  # optional sections of the chapter (listed in book.to
 chapters/<slug>/<a>/<b>.md # a section nested under section <a> (its page is chapters/<slug>/<a>.md)
 chapters/<slug>/exercises/<exN>/{prompt.md,starter.py,solution.py,tests.py (optional)}
 code/                      # reusable snippets, copied to build/<edition>/code and build/<edition>/src/code (snippets/ works the same)
-build/student|instructor/  # generated mdbook projects (safe to delete)
+build/student|instructor/  # generated mdbook projects (regenerated on every build; a .git inside is kept)
 ```
 
 Repository: `src/` compiler + CLI, `tests/` node:test suites, `app/` Svelte frontend, `src-tauri/` Rust shell,
