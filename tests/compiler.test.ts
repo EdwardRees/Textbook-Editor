@@ -222,6 +222,14 @@ test("nested sections: a child needs its parent listed before it", () => {
   }
 });
 
+test("nested sections: a child must directly follow its parent", () => {
+  const files = { "a.md": "# A\n", "b.md": "# Bee\n", "a/b.md": "# Beta\n", "a/x.md": "# X\n", "b/y.md": "# Y\n" };
+  const errs = validate(withSections(["a", "b", "a/b"], files)).filter((i) => i.level === "error");
+  assert.equal(errs.length, 1, JSON.stringify(errs));
+  assert.match(errs[0].message, /"a\/b".*parent "a".*directly follow/);
+  assert.deepEqual(validate(withSections(["a", "a/x", "b", "b/y"], files)).filter((i) => i.level === "error"), []);
+});
+
 test("nested sections: reserved segments are not allowed", () => {
   const issues = validate(withSections(["a", "a/readme"], { "a.md": "# A\n" }));
   assert.ok(issues.some((i) => i.level === "error" && /not allowed/.test(i.message)));

@@ -253,6 +253,21 @@ export function missingParents(list: string[]): { name: string; parent: string }
   return out;
 }
 
+/**
+ * Sections whose parent is listed before them but not directly above their run: a parent must be directly followed by
+ * its descendants (the tree, the build and moves all rely on a parent's subtree being contiguous).
+ */
+export function separatedChildren(list: string[]): { name: string; parent: string }[] {
+  const out: { name: string; parent: string }[] = [];
+  list.forEach((name, i) => {
+    const parent = sectionParent(name);
+    if (parent === null || !list.slice(0, i).includes(parent)) return; // top level, or reported by missingParents
+    const prev = list[i - 1];
+    if (prev !== parent && !prev.startsWith(parent + "/")) out.push({ name, parent });
+  });
+  return out;
+}
+
 /** A free section path for a new section titled `title` under `parent` (slugified, de-duplicated against full paths in `taken`). */
 export function newSectionName(title: string, taken: Iterable<string>, parent: string | null = null): string {
   const used = new Set(taken);

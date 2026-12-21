@@ -5,7 +5,7 @@ import { isValidSectionName, loadChapter, loadConfig, loadSection, stripTextbook
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
 import { fixReadmeLinks } from "./links.ts";
-import { missingParents, renderSummary, sectionKey } from "../../app/src/lib/bookModel.ts";
+import { missingParents, renderSummary, sectionKey, separatedChildren } from "../../app/src/lib/bookModel.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
 
 export interface BuildOptions {
@@ -200,8 +200,12 @@ export function validate(root: string): Issue[] {
       }
       checkPage(rel, sec.source, outRelPath(slug, name));
     }
-    for (const { name, parent } of missingParents(sections.filter(isValidSectionName))) {
+    const validSections = sections.filter(isValidSectionName);
+    for (const { name, parent } of missingParents(validSections)) {
       issues.push({ level: "error", file: `chapters/${slug}/${name}.md`, message: `section "${name}" of chapter "${slug}" needs its parent "${parent}" listed before it` });
+    }
+    for (const { name, parent } of separatedChildren(validSections)) {
+      issues.push({ level: "error", file: `chapters/${slug}/${name}.md`, message: `section "${name}" of chapter "${slug}" must directly follow its parent "${parent}" (a parent is directly followed by all its nested sections)` });
     }
     const walk = (rel: string) => {
       let entries: fs.Dirent[];

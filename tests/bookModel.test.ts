@@ -8,7 +8,7 @@ import {
   setLeakMarkers,
   parseParts, parseSections, parseTitle, serializeParts, addSection, moveSection, newSectionName, isValidSectionName, moveChapter, movePart, slugify, uniqueSlug,
   addChapter, extractTitle, newChapterMarkdown, parseDrafts, renderSummary, removeSection, removeChapter, isStubPage,
-  sectionDepth, sectionParent, isValidSectionPath, missingParents, addChildSection, canMoveSection,
+  sectionDepth, sectionParent, isValidSectionPath, missingParents, separatedChildren, addChildSection, canMoveSection,
 } from "../app/src/lib/bookModel.ts";
 
 const SRC = `# keep me
@@ -252,6 +252,16 @@ test("missingParents", () => {
   assert.equal(missingParents(["a/b", "a"]).length, 1);
   assert.deepEqual(missingParents(["x/y"]), [{ name: "x/y", parent: "x" }]);
   assert.deepEqual(missingParents(["a", "a/b"]), []);
+});
+
+test("separatedChildren: descendants must directly follow their parent", () => {
+  assert.deepEqual(separatedChildren(["a", "b", "a/b"]), [{ name: "a/b", parent: "a" }]);
+  assert.deepEqual(separatedChildren(["a", "b", "a/b", "a/c"]), [{ name: "a/b", parent: "a" }]);
+  assert.deepEqual(separatedChildren(["a", "a/x", "b", "a/x/q"]), [{ name: "a/x/q", parent: "a/x" }]);
+  assert.deepEqual(separatedChildren(["a", "a/x", "b", "b/y"]), []);
+  assert.deepEqual(separatedChildren(["a", "a/x", "a/x/q", "a/y"]), []);
+  assert.deepEqual(separatedChildren(["x/y"]), []); // a missing parent is reported by missingParents only
+  assert.deepEqual(separatedChildren(["a/b", "a"]), []);
 });
 
 test("renderSummary nests sections by depth", () => {

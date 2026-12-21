@@ -223,7 +223,7 @@ chapters/01/casting/implicit/edge.md   # section "casting/implicit/edge"
 "01" = ["casting", "casting/implicit", "casting/implicit/edge", "data_types"]
 ```
 
-A parent must be listed before its children (and have its own page). The build nests the pages the same way in the output
+A parent is directly followed by its descendants (and has its own page); a child listed apart from its parent is an error. The build nests the pages the same way in the output
 and in `SUMMARY.md`. In the app, the chapter tree indents sections by depth and each section has a **+** for adding a child;
 removing a section removes its descendants too, and a section moves with its descendants among its siblings.
 Importing an mdBook keeps the SUMMARY depth.
