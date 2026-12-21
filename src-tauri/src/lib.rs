@@ -1,5 +1,6 @@
 // Thin shell: file access goes through the fs/dialog plugins; this layer adds tool detection,
 // the compiler runner (node + bundled cli.mjs) and the mdbook server manager.
+mod git;
 mod runner;
 mod servers;
 mod wakatime;
@@ -205,6 +206,20 @@ async fn run_python(
     .map_err(|e| e.to_string())?
 }
 
+/// Runs git non-interactively with a timeout (process group killed on expiry). `git` is the resolved binary path.
+#[tauri::command]
+async fn git_run(git: String, cwd: String, args: Vec<String>, timeout_secs: u64) -> Result<git::GitOutput, String> {
+    tauri::async_runtime::spawn_blocking(move || git::run_git(&git, &cwd, &args, timeout_secs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// "merge" | "rebase" | "cherry-pick" | "revert" when one is in progress in the given .git directory.
+#[tauri::command]
+fn git_operation(git_dir: String) -> Option<String> {
+    git::operation_in_progress(&git_dir)
+}
+
 fn emitter(app: tauri::AppHandle) -> Emitter {
     Arc::new(move |e| match e {
         Event::Log { edition, line } => {
@@ -269,6 +284,8 @@ pub fn run() {
             run_compiler_capture,
             run_compiler,
             run_python,
+            git_run,
+            git_operation,
             start_server,
             stop_server,
             stop_all_servers,

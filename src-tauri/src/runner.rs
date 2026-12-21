@@ -33,7 +33,7 @@ impl Drop for Guard<'_> {
     }
 }
 
-fn collect<R: Read + Send + 'static>(mut r: R) -> (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
+pub(crate) fn collect<R: Read + Send + 'static>(mut r: R, max: usize) -> (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
     let buf = Arc::new(Mutex::new(Vec::new()));
     let b2 = buf.clone();
     let h = std::thread::spawn(move || {
@@ -44,8 +44,8 @@ fn collect<R: Read + Send + 'static>(mut r: R) -> (Arc<Mutex<Vec<u8>>>, std::thr
                 break;
             }
             let mut b = b2.lock().unwrap();
-            if b.len() < MAX_OUTPUT {
-                let take = n.min(MAX_OUTPUT - b.len());
+            if b.len() < max {
+                let take = n.min(max - b.len());
                 b.extend_from_slice(&chunk[..take]);
             } else if !truncated {
                 truncated = true;
@@ -57,13 +57,13 @@ fn collect<R: Read + Send + 'static>(mut r: R) -> (Arc<Mutex<Vec<u8>>>, std::thr
     (buf, h)
 }
 
-fn killpg(pid: u32) {
+pub(crate) fn killpg(pid: u32) {
     unsafe {
         libc::killpg(pid as i32, libc::SIGKILL);
     }
 }
 
-fn text(b: &Arc<Mutex<Vec<u8>>>) -> String {
+pub(crate) fn text(b: &Arc<Mutex<Vec<u8>>>) -> String {
     String::from_utf8_lossy(&b.lock().unwrap()).into_owned()
 }
 
@@ -102,8 +102,8 @@ impl RunnerState {
             .spawn()
             .map_err(|e| format!("could not start {python}: {e}"))?;
         let pid = child.id();
-        let (out, h1) = collect(child.stdout.take().unwrap());
-        let (err, h2) = collect(child.stderr.take().unwrap());
+        let (out, h1) = collect(child.stdout.take().unwrap(), MAX_OUTPUT);
+        let (err, h2) = collect(child.stderr.take().unwrap(), MAX_OUTPUT);
 
         let start = Instant::now();
         let mut timed_out = false;
