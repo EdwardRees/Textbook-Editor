@@ -132,6 +132,19 @@ back to defaults, unknown keys are dropped):
 First run = neither tool-paths nor global-settings exist. If a tool is then missing, Settings opens automatically with an
 explanation; otherwise the defaults are stored silently.
 
+## Git
+
+The **Git** button in the topbar opens a panel for the book folder, if it is a git repository (otherwise it just says so).
+It uses your installed `git` (path overridable in Settings > Tools), so your SSH keys, credential helpers and git config
+apply; commands never prompt, and if git needs interactive auth it fails with git's message.
+- Per repo: branch, ahead/behind, changed files (tick the ones to commit), read-only diff, commit with a message, push,
+  pull and recent history. Status refreshes on open, after each action, on window focus and with the refresh button.
+- If `build/student` or `build/instructor` are their own repositories, each is listed separately and pushes/pulls on its
+  own. If `build/` belongs to the book's repo, its files are just ordinary changes.
+- Pull is fast-forward only (`git pull --ff-only`). Push never sets an upstream: with none, it tells you to set one in the
+  terminal. Editors are locked while a pull runs.
+- Not offered: discard/reset, branches, merge/rebase, stash, conflict resolution, remotes, `git init`. Use a terminal.
+
 ## Project layout
 
 ```
