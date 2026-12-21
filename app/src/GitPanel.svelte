@@ -9,11 +9,13 @@
     title: (slug: string) => string | undefined;
     /** saves pending edits; false when something could not be written */
     flush: () => Promise<boolean>;
-    /** the book's repo was pulled: reload what is open from disk */
-    onpulled: () => void;
+    /** the book's repo was pulled: reload what is open from disk (awaited while the editors are locked) */
+    onpulled: () => Promise<void>;
+    /** runs fn with the editors read-only, unlocking on every exit path */
+    lock: <T>(fn: () => Promise<T>) => Promise<T>;
     onclose: () => void;
   }
-  let { git, title, flush, onpulled, onclose }: Props = $props();
+  let { git, title, flush, onpulled, lock, onclose }: Props = $props();
 
   const LETTER: Record<ChangeKind, string> = {
     modified: "M", added: "A", deleted: "D", renamed: "R", untracked: "?", conflicted: "U", typechange: "T",
@@ -96,13 +98,20 @@
   async function pull() {
     const r = repo;
     if (!r || repoBusy) return;
-    const main = r === git.repos[0];
-    if (main && !(await flush())) {
-      git.lastMessage = { ok: false, message: "Could not save your latest edits, so nothing was pulled. Fix the save problem first." };
-      return;
+    if (r !== git.repos[0]) { await git.pull(r); return; } // build/<edition> repos hold no open editor files
+    try {
+      // Locked before the flush and until the reload is done, so no buffer can change and be saved over pulled files.
+      await lock(async () => {
+        if (!(await flush())) {
+          git.lastMessage = { ok: false, message: "Could not save your latest edits, so nothing was pulled. Fix the save problem first." };
+          return;
+        }
+        const res = await git.pull(r);
+        if (res.ok) await onpulled();
+      });
+    } catch (e) {
+      git.lastMessage = { ok: false, message: `Pull failed: ${e instanceof Error ? e.message : e}` };
     }
-    const res = await git.pull(r);
-    if (res.ok && main) onpulled();
   }
 
   async function push() {

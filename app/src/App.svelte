@@ -11,6 +11,7 @@
   import ValidationPanel from "./ValidationPanel.svelte";
   import GitPanel from "./GitPanel.svelte";
   import { GitSession } from "./lib/gitSession.svelte.ts";
+  import { EditLock } from "./lib/editLock.ts";
   import SettingsDialog from "./SettingsDialog.svelte";
   import { countIssues, type JumpTarget } from "./lib/validation.ts";
   import {
@@ -66,6 +67,12 @@
   let importing = $state(false);
   const session = new ViewerSession();
   const gitSession = new GitSession();
+  /** true while a pull (and the reload after it) may rewrite files open in the editors: the editor pane is inert */
+  let editorsLocked = $state(false);
+  const editLock = new EditLock((on) => {
+    editorsLocked = on;
+    if (on) (document.activeElement as HTMLElement | null)?.blur?.(); // no keystroke lands in a focused editor
+  });
   const waka = new WakaTimeTracker(sendHeartbeat);
 
   /** Re-reads the WakaTime settings (and looks for wakatime-cli when enabled) for the current project. */
@@ -423,7 +430,7 @@
       return;
     }
     titles = {}; // loadTitles only fills missing keys
-    await loadTitles();
+    try { await loadTitles(); } catch (e) { if (root === r) error = `Pulled, but could not re-read chapter titles: ${e}`; }
     if (root !== r) return;
     if (selected) {
       const slug = selected;
@@ -534,7 +541,8 @@
       git={gitSession}
       title={(k) => titles[k]}
       flush={flushEditors}
-      onpulled={() => void reloadAfterPull()}
+      onpulled={reloadAfterPull}
+      lock={(fn) => editLock.run(fn)}
       onclose={() => (showGit = false)}
     />
   {/if}
@@ -580,7 +588,7 @@
       <aside class="sidebar">
         <ChapterTree {parts} {titles} {sections} {drafts} {selected} {selectedSection} onselect={select} onreorder={reorder} onnew={newChapter} onnewsection={newSection} onmovesection={moveSectionBy} onoutline={() => (showOutline = !showOutline)} onremove={removeEntry} />
       </aside>
-      <main class="center">
+      <main class="center" class:locked={editorsLocked} inert={editorsLocked} aria-busy={editorsLocked} title={editorsLocked ? "Editing is paused while git updates the files" : undefined}>
         {#if selected && content !== null}
           {#key `${selected}\u0000${pageEpoch}`}
             {@const slug = selected}
