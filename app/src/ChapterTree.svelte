@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { moveChapter, movePart, sectionKey, type Drafts, type Part, type Sections } from "./lib/bookModel.ts";
+  import { untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
+  import {
+    canMoveSection, moveChapter, movePart, sectionDepth, sectionKey, sectionParent, sectionSubtree, type Drafts, type Part, type Sections,
+  } from "./lib/bookModel.ts";
 
   interface Props {
     parts: Part[];
@@ -13,7 +17,8 @@
     onselect: (slug: string, section?: string | null) => void;
     onreorder: (parts: Part[]) => void;
     onnew: (title: string, partIndex: number, outline: boolean) => void;
-    onnewsection: (slug: string, title: string, outline: boolean) => void;
+    /** parent = the section path to nest under; null = a top-level section of the chapter */
+    onnewsection: (slug: string, title: string, outline: boolean, parent: string | null) => void;
     onoutline: () => void;
     /** entry = take it out of the book (file stays); delete = also delete its file; undo = back to an outline-only entry */
     onremove: (slug: string, section: string | null, mode: "entry" | "delete" | "undo") => void;
@@ -23,8 +28,45 @@
 
   // section titles are cached under "<slug>/<name>"
   const chapterLabel = (slug: string) => drafts[slug] ?? titles[slug] ?? slug;
-  const sectionLabel = (slug: string, name: string) => drafts[sectionKey(slug, name)] ?? titles[sectionKey(slug, name)] ?? name;
-  let addingSection: string | null = $state(null);
+  const leaf = (name: string) => name.slice(name.lastIndexOf("/") + 1);
+  const sectionLabel = (slug: string, name: string) => drafts[sectionKey(slug, name)] ?? titles[sectionKey(slug, name)] ?? leaf(name);
+  /** the open "new section" form: which chapter, and the section it nests under (null = top level) */
+  let addingSection: { slug: string; parent: string | null } | null = $state(null);
+  const isAdding = (slug: string, parent: string | null) => addingSection?.slug === slug && addingSection?.parent === parent;
+  function openAdd(slug: string, parent: string | null) {
+    if (parent) collapsed.delete(sectionKey(slug, parent)); // so the new child shows up
+    addingSection = { slug, parent };
+    sectionTitleText = "";
+  }
+
+  /** collapsed sections, keyed "<slug>/<name>"; everything starts expanded */
+  const collapsed = new SvelteSet<string>();
+  function toggle(slug: string, name: string) {
+    const k = sectionKey(slug, name);
+    if (collapsed.has(k)) collapsed.delete(k);
+    else collapsed.add(k);
+  }
+  /** true when some ancestor of the section is collapsed */
+  function hidden(slug: string, name: string): boolean {
+    for (let p = sectionParent(name); p !== null; p = sectionParent(p)) if (collapsed.has(sectionKey(slug, p))) return true;
+    return false;
+  }
+  const hasChildren = (list: string[], si: number) => list[si + 1]?.startsWith(list[si] + "/") ?? false;
+  /** number of sections nested (at any depth) under list[si] */
+  const nestedCount = (list: string[], si: number) => {
+    const [s, e] = sectionSubtree(list, si);
+    return e - s - 1;
+  };
+  // Opening a section (a click, a jump from validation, a new child) expands its ancestors so it is visible.
+  // Only the selection is tracked, so collapsing the open section's parent afterwards still works.
+  $effect(() => {
+    const slug = selected;
+    const name = selectedSection;
+    if (!slug || !name) return;
+    untrack(() => {
+      for (let p = sectionParent(name); p !== null; p = sectionParent(p)) collapsed.delete(sectionKey(slug, p));
+    });
+  });
   let sectionTitleText = $state("");
   let sectionOutline = $state(false);
   /** which row's remove menu is open: a chapter (name null) or a section */
@@ -36,11 +78,11 @@
     removing = null;
     onremove(slug, name, mode);
   }
-  function submitSection(e: Event, slug: string) {
+  function submitSection(e: Event, slug: string, parent: string | null) {
     e.preventDefault();
     const t = sectionTitleText.trim();
     if (!t) return;
-    onnewsection(slug, t, sectionOutline);
+    onnewsection(slug, t, sectionOutline, parent);
     sectionTitleText = "";
     addingSection = null;
   }
@@ -116,8 +158,9 @@
   }
 </script>
 
-{#snippet rmmenu(key: string, canDelete: boolean)}
+{#snippet rmmenu(key: string, canDelete: boolean, nested = 0)}
     <div class="rmmenu" role="group" aria-label="Remove {key}">
+      {#if nested > 0}<span class="rmnote">Removes {nested} nested section{nested === 1 ? "" : "s"} too</span>{/if}
       {#if key in drafts}
         <button class="small" onclick={() => remove("entry")}>Remove from outline</button>
       {:else}
@@ -127,6 +170,16 @@
       {/if}
       <button class="small" onclick={() => (removing = null)}>Cancel</button>
     </div>
+  {/snippet}
+
+{#snippet sectionForm(slug: string, parent: string | null)}
+    <form onsubmit={(e) => submitSection(e, slug, parent)}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input placeholder={parent ? "Child section title" : "Section title"} bind:value={sectionTitleText} autofocus aria-label={parent ? "New child section title" : "New section title"} />
+      <label class="outline-opt" title="Add it to the outline now and write it later"><input type="checkbox" bind:checked={sectionOutline} /> Outline only</label>
+      <button type="submit" class="small" disabled={!sectionTitleText.trim()}>Add</button>
+      <button type="button" class="small" onclick={() => (addingSection = null)}>Cancel</button>
+    </form>
   {/snippet}
 
 <nav class="tree" aria-label="Chapters">
@@ -191,30 +244,38 @@
             </div>
             {#if isRemoving(slug, null)}{@render rmmenu(slug, false)}{/if}
             {#if sections[slug]?.length || slug === selected}
+              {@const list = sections[slug] ?? []}
+              {@const nested = list.some((n) => n.includes("/"))}
               <ul class="sections" aria-label="Sections of {chapterLabel(slug)}">
-                {#each sections[slug] ?? [] as name, si (name)}
-                  <li class:sel={slug === selected && name === selectedSection}>
-                    <button class="section" class:draft={sectionKey(slug, name) in drafts} onclick={() => onselect(slug, name)} title={sectionKey(slug, name) in drafts ? "Outline only: click to start writing" : `${name}.md`}>{sectionLabel(slug, name)}</button>
-                    <span class="mv">
-                      <button class="small" aria-label="Move section up" disabled={si === 0} onclick={() => onmovesection(slug, si, -1)}>&#9650;</button>
-                      <button class="small" aria-label="Move section down" disabled={si === (sections[slug]?.length ?? 0) - 1} onclick={() => onmovesection(slug, si, 1)}>&#9660;</button>
-                      <button class="small rm" aria-label="Remove {sectionLabel(slug, name)}" title="Remove" onclick={() => (removing = isRemoving(slug, name) ? null : { slug, name })}>&#10005;</button>
-                    </span>
-                  </li>
-                  {#if isRemoving(slug, name)}<li class="rmrow">{@render rmmenu(sectionKey(slug, name), true)}</li>{/if}
+                {#each list as name, si (name)}
+                  {#if !hidden(slug, name)}
+                    {@const depth = sectionDepth(name)}
+                    {@const parent = hasChildren(list, si)}
+                    {@const open = parent && !collapsed.has(sectionKey(slug, name))}
+                    <li class:sel={slug === selected && name === selectedSection} class:nested={depth > 0} style:--depth={depth}>
+                      {#if parent}
+                        <button class="twisty" aria-expanded={open} aria-label="{open ? 'Collapse' : 'Expand'} {sectionLabel(slug, name)}" title={open ? "Collapse" : "Expand"} onclick={() => toggle(slug, name)}>{open ? "▾" : "▸"}</button>
+                      {:else if nested}
+                        <span class="twisty" aria-hidden="true"></span>
+                      {/if}
+                      <button class="section" class:draft={sectionKey(slug, name) in drafts} onclick={() => onselect(slug, name)} title={sectionKey(slug, name) in drafts ? "Outline only: click to start writing" : `${name}.md`}>{sectionLabel(slug, name)}</button>
+                      <span class="mv">
+                        <button class="small" aria-label="Add child section to {sectionLabel(slug, name)}" title="Add child section" onclick={() => (isAdding(slug, name) ? (addingSection = null) : openAdd(slug, name))}>+</button>
+                        <button class="small" aria-label="Move section up" disabled={!canMoveSection(list, si, -1)} onclick={() => onmovesection(slug, si, -1)}>&#9650;</button>
+                        <button class="small" aria-label="Move section down" disabled={!canMoveSection(list, si, 1)} onclick={() => onmovesection(slug, si, 1)}>&#9660;</button>
+                        <button class="small rm" aria-label="Remove {sectionLabel(slug, name)}" title="Remove" onclick={() => (removing = isRemoving(slug, name) ? null : { slug, name })}>&#10005;</button>
+                      </span>
+                    </li>
+                    {#if isRemoving(slug, name)}<li class="rmrow">{@render rmmenu(sectionKey(slug, name), true, nestedCount(list, si))}</li>{/if}
+                    {#if isAdding(slug, name)}<li class="addsec nested" style:--depth={depth + 1}>{@render sectionForm(slug, name)}</li>{/if}
+                  {/if}
                 {/each}
                 {#if slug === selected}
                   <li class="addsec">
-                    {#if addingSection === slug}
-                      <form onsubmit={(e) => submitSection(e, slug)}>
-                        <!-- svelte-ignore a11y_autofocus -->
-                        <input placeholder="Section title" bind:value={sectionTitleText} autofocus aria-label="New section title" />
-                        <label class="outline-opt" title="Add it to the outline now and write it later"><input type="checkbox" bind:checked={sectionOutline} /> Outline only</label>
-                        <button type="submit" class="small" disabled={!sectionTitleText.trim()}>Add</button>
-                        <button type="button" class="small" onclick={() => (addingSection = null)}>Cancel</button>
-                      </form>
+                    {#if isAdding(slug, null)}
+                      {@render sectionForm(slug, null)}
                     {:else}
-                      <button class="small" onclick={() => { addingSection = slug; sectionTitleText = ""; }}>+ New section</button>
+                      <button class="small" onclick={() => openAdd(slug, null)}>+ New section</button>
                     {/if}
                   </li>
                 {/if}
