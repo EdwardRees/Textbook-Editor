@@ -67,7 +67,7 @@
   let importing = $state(false);
   const session = new ViewerSession();
   const gitSession = new GitSession();
-  /** true while a pull (and the reload after it) may rewrite files open in the editors: the editor pane is inert */
+  /** true while a pull (and the reload after it) may rewrite files open in the editors or book.toml: the editor pane and the chapter list are inert */
   let editorsLocked = $state(false);
   const editLock = new EditLock((on) => {
     editorsLocked = on;
@@ -416,6 +416,14 @@
   async function reloadAfterPull() {
     if (!root) return;
     const r = root;
+    /** Unmounts the open page so no editor holding pre-pull text stays on screen (and could save it over the pulled file). */
+    const closePage = () => {
+      selectToken++;
+      selected = null;
+      selectedSection = null;
+      content = null;
+      pageEpoch++;
+    };
     try {
       const text = await readBook(r);
       const nextDrafts = await liveDrafts(r, parseDrafts(text));
@@ -426,7 +434,10 @@
       drafts = nextDrafts;
       bookTitle = parseTitle(text);
     } catch (e) {
-      if (root === r) error = `Pulled, but could not re-read book.toml: ${e}`;
+      if (root === r) {
+        closePage();
+        error = `Pulled, but could not re-read book.toml: ${e}. The open page was closed; reopen the project.`;
+      }
       return;
     }
     titles = {}; // loadTitles only fills missing keys
@@ -442,9 +453,7 @@
           const text = sec ? await readSection(r, slug, sec) : await readChapter(r, slug);
           if (my === selectToken && root === r && selected === slug && selectedSection === sec) {
             if (text == null) {
-              selected = null;
-              selectedSection = null;
-              content = null;
+              closePage();
               error = `chapters/${slug}/${sec ? `${sec}.md` : "chapter.md"} no longer exists after the pull.`;
             } else {
               content = text;
@@ -452,13 +461,13 @@
             }
           }
         } catch (e) {
-          error = `Pulled, but could not re-read the open ${sec ? "section" : "chapter"}: ${e}`;
+          if (my === selectToken && root === r && selected === slug && selectedSection === sec) {
+            closePage();
+            error = `Pulled, but could not re-read the open ${sec ? "section" : "chapter"} (it was closed; open it again): ${e}`;
+          }
         }
       } else {
-        selectToken++;
-        selected = null;
-        selectedSection = null;
-        content = null;
+        closePage();
       }
     }
     session.requestValidationNow();
@@ -585,7 +594,7 @@
     </main>
   {:else}
     <div class="body" class:full={session.settings.fullWidthViewer} class:wide={!session.settings.fullWidthViewer && session.settings.viewerMode === "split"}>
-      <aside class="sidebar">
+      <aside class="sidebar" class:locked={editorsLocked} inert={editorsLocked} aria-busy={editorsLocked} title={editorsLocked ? "The chapter list is paused while git updates the files" : undefined}>
         <ChapterTree {parts} {titles} {sections} {drafts} {selected} {selectedSection} onselect={select} onreorder={reorder} onnew={newChapter} onnewsection={newSection} onmovesection={moveSectionBy} onoutline={() => (showOutline = !showOutline)} onremove={removeEntry} />
       </aside>
       <main class="center" class:locked={editorsLocked} inert={editorsLocked} aria-busy={editorsLocked} title={editorsLocked ? "Editing is paused while git updates the files" : undefined}>

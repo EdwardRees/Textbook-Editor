@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { FileChange, RepoRef, RepoStatus } from "./lib/gitClient.ts";
-  import { friendlyLabel, type BranchInfo, type ChangeKind } from "./lib/gitModel.ts";
+  import { committable, friendlyLabel, type BranchInfo, type ChangeKind } from "./lib/gitModel.ts";
   import type { GitSession } from "./lib/gitSession.svelte.ts";
 
   interface Props {
@@ -31,15 +31,20 @@
   let diffKey: string | null = $state(null);
   let diffText = $state("");
   let diffLoading = $state(false);
+  /** true from the Commit click until git is done (covers the flush, before git.busy is set) */
+  let committing = $state(false);
 
   const keyOf = (c: FileChange) => `${c.origPath ?? ""}\u0000${c.path}`;
   const strip = (p: string) => (repo && p.startsWith(repo.prefix) ? p.slice(repo.prefix.length) : p);
   const label = (bookPath: string) => friendlyLabel(bookPath, title) ?? bookPath;
 
-  let picked = $derived(status ? status.changes.filter((c) => !unchecked[keyOf(c)]) : []);
-  let allChecked = $derived(!!status && status.changes.length > 0 && picked.length === status.changes.length);
+  /** rows that can be ticked: conflicted files (resolve in the terminal) and nested repos never are */
+  let selectable = $derived(status ? status.changes.filter(committable) : []);
+  let picked = $derived(selectable.filter((c) => !unchecked[keyOf(c)]));
+  let allChecked = $derived(selectable.length > 0 && picked.length === selectable.length);
+  let conflicts = $derived(status ? status.changes.filter((c) => c.kind === "conflicted").length : 0);
   let operation = $derived(status?.operation ?? null);
-  let repoBusy = $derived(git.busy !== null);
+  let repoBusy = $derived(git.busy !== null || committing);
   let canCommit = $derived(!!repo && picked.length > 0 && message.trim().length > 0 && !operation && !repoBusy);
 
   function selectRepo(l: string) {
@@ -58,7 +63,7 @@
 
   function toggleAll() {
     if (!status) return;
-    unchecked = allChecked ? Object.fromEntries(status.changes.map((c) => [keyOf(c), true as const])) : {};
+    unchecked = allChecked ? Object.fromEntries(selectable.map((c) => [keyOf(c), true as const])) : {};
   }
 
   async function showDiff(c: FileChange) {
@@ -86,12 +91,24 @@
   async function commit() {
     const r = repo;
     if (!r || !canCommit) return;
-    const res = await git.commit(r, picked, message);
-    if (res.ok) {
-      message = "";
-      unchecked = {};
-      diffKey = null;
-      diffText = "";
+    committing = true;
+    try {
+      // Save what was typed in the last moments (autosave is debounced) so it is part of the commit.
+      if (!(await flush())) {
+        git.lastMessage = { ok: false, message: "Could not save your latest edits, so nothing was committed. Fix the save problem first." };
+        return;
+      }
+      const res = await git.commit(r, picked, message);
+      if (res.ok) {
+        message = "";
+        unchecked = {};
+        diffKey = null;
+        diffText = "";
+      }
+    } catch (e) {
+      git.lastMessage = { ok: false, message: `Commit failed: ${e instanceof Error ? e.message : e}` };
+    } finally {
+      committing = false;
     }
   }
 
@@ -167,20 +184,29 @@
             <p class="gnote warnt">The main repo tracks files in {d}, which is its own repo.</p>
           {/each}
         {/if}
+        {#each status.embeddedRepos ?? [] as d}
+          <p class="muted gnote">{d}/ is a separate repository (not listed).</p>
+        {/each}
+        {#if conflicts > 0}
+          <p class="gnote warnt">{conflicts === 1 ? "A file has" : `${conflicts} files have`} a merge conflict (U). Resolve {conflicts === 1 ? "it" : "them"} in the terminal; conflicted files cannot be committed here.</p>
+        {/if}
         {#if repo.prefix}
-          <p class="muted gnote">Push and pull act on the whole repository.</p>
+          <p class="muted gnote">Push, pull and history act on the whole repository.</p>
         {/if}
 
         <ul class="vlist glist">
           {#if status.changes.length}
             <li class="ghead">
-              <label><input type="checkbox" checked={allChecked} onchange={toggleAll} /> {picked.length} of {status.changes.length + status.hidden} selected</label>
+              <label><input type="checkbox" checked={allChecked} disabled={!selectable.length} onchange={toggleAll} /> {picked.length} of {status.changes.length + status.hidden} selected</label>
             </li>
           {/if}
           {#each status.changes as c (keyOf(c))}
             {@const k = keyOf(c)}
+            {@const ok = committable(c)}
             <li class="grow" class:open={diffKey === k}>
-              <input type="checkbox" checked={!unchecked[k]} onchange={() => toggle(c)} aria-label="Include {c.bookPath}" />
+              <input type="checkbox" checked={ok && !unchecked[k]} disabled={!ok} onchange={() => toggle(c)}
+                aria-label={ok ? `Include ${c.bookPath}` : `${c.bookPath} is conflicted; resolve it in the terminal`}
+                title={ok ? undefined : "Conflicted: resolve it in the terminal"} />
               <span class="lvl gkind {c.kind}" title={c.kind}>{LETTER[c.kind]}</span>
               <button class="glink msg" title={c.origPath ? `${c.origPath} \u2192 ${c.path}` : c.path} onclick={() => void showDiff(c)}>
                 {#if c.origPath}{label(strip(c.origPath))} &rarr; {/if}{label(c.bookPath)}
