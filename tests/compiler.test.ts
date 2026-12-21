@@ -199,6 +199,7 @@ test("drafts: outline-only chapters and sections validate, build as [Title](), a
 const withSections = (list: string[], files: Record<string, string> = {}) => {
   const root = tmpProject();
   fs.rmSync(path.join(root, "chapters/ch01-intro/why-python.md"));
+  fs.rmSync(path.join(root, "chapters/ch01-intro/why-python"), { recursive: true, force: true });
   const toml = fs.readFileSync(path.join(root, "book.toml"), "utf8");
   fs.writeFileSync(path.join(root, "book.toml"), toml.replace(/^ch01-intro = .*$/m, `ch01-intro = ${JSON.stringify(list)}`));
   for (const [rel, text] of Object.entries(files)) {

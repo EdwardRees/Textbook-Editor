@@ -19,9 +19,10 @@ import type { BookConfig, Chapter } from "./types.ts";
  *
  *   # or just a flat `chapters = [...]` under [textbook] (one untitled part)
  *
- *   # optional subsections: chapters/<slug>/<name>.md, listed in order per chapter
+ *   # optional subsections: chapters/<slug>/<name>.md, listed in order per chapter.
+ *   # A slash path nests a section under another one (chapters/<slug>/casting/implicit.md); parents are listed first.
  *   [textbook.sections]
- *   "01" = ["casting", "data_types"]
+ *   "01" = ["casting", "casting/implicit", "data_types"]
  *
  *   # optional outline-only entries (SUMMARY.md's `[Title]()`): listed in parts/sections but no file yet
  *   [textbook.drafts]

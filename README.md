@@ -137,7 +137,8 @@ explanation; otherwise the defaults are stored silently.
 ```
 book.toml                  # mdbook config; textbook settings (parts/chapters order, leak_markers) in [textbook]; copied (minus [textbook]) into each edition
 chapters/<slug>/chapter.md # prose + markers
-chapters/<slug>/<name>.md  # optional sections of the chapter (listed in book.toml under [textbook.sections])
+chapters/<slug>/<name>.md  # optional sections of the chapter (listed in book.toml under [textbook.sections]); <name> may be a nested path
+chapters/<slug>/<a>/<b>.md # a section nested under section <a> (its page is chapters/<slug>/<a>.md)
 chapters/<slug>/exercises/<exN>/{prompt.md,starter.py,solution.py,tests.py (optional)}
 code/                      # reusable snippets, copied to build/<edition>/code and build/<edition>/src/code (snippets/ works the same)
 build/student|instructor/  # generated mdbook projects (safe to delete)
@@ -205,9 +206,27 @@ Their order is set in `book.toml` (file names without `.md`; directory order wou
 
 In the app, sections show indented under their chapter: click to edit, hover for the up/down arrows, and **+ New section**
 (under the open chapter) creates the file and the entry. Validation errors for a listed-but-missing file, and warns about a
-`.md` file in a chapter folder that is not listed. Sections are one level deep, and chapters without sections work as before.
+`.md` file in a chapter folder that is not listed. Chapters without sections work as before.
 Exercises (`chapters/<slug>/exercises/`) belong to the chapter. A section can use `{{exercise ...}}` markers, `:::instructor`
 blocks and `{{#include}}` like a chapter, and both editions process them.
+
+**Nested sections.** A section name can be a slash path, which nests it under another section of the same chapter, to any depth:
+
+```
+chapters/01/casting.md                 # section "casting"
+chapters/01/casting/implicit.md        # section "casting/implicit", nested under casting
+chapters/01/casting/implicit/edge.md   # section "casting/implicit/edge"
+```
+
+```toml
+[textbook.sections]
+"01" = ["casting", "casting/implicit", "casting/implicit/edge", "data_types"]
+```
+
+A parent must be listed before its children (and have its own page). The build nests the pages the same way in the output
+and in `SUMMARY.md`. In the app, the chapter tree indents sections by depth and each section has a **+** for adding a child;
+removing a section removes its descendants too, and a section can only be moved among its siblings or under another section
+of the same chapter, never under itself. Importing an mdBook keeps the SUMMARY depth.
 
 **Built layout:** every chapter is a folder in the generated mdBook, the same layout as a typical mdBook `src/`:
 
@@ -259,9 +278,8 @@ up yet, and the app offers **Import chapters**. The same thing from the terminal
   folder takes the folder's name (`src/01/README.md` -> `01`, `src/exercise_solutions/README.md` -> `exercise_solutions`);
   other files use their path (`guide/install.md` -> `guide-install`).
 - Entries nested under a chapter become its sections, in SUMMARY order, as `chapters/<slug>/<name>.md`. Pages beside the
-  chapter file keep their file name (`01/casting.md` -> `casting`, so `./casting.md` links keep working); deeper pages are
-  named after their path (`01/exercises/01/README.md` -> `exercises-01`). Everything nested deeper than one level is flattened
-  into the chapter's section list.
+  chapter file keep their file name (`01/casting.md` -> `casting`, so `./casting.md` links keep working); pages nested under another page keep the SUMMARY depth, as
+  slash paths named after the page file (or folder, for a `README.md`), e.g. `casting/implicit`.
 - `# Part` headings become parts, and prefix/suffix chapters become untitled parts. A chapter file with no `# Heading` gets its
   SUMMARY title as one. A draft chapter (`[Title]()`) that has real pages below it becomes a title-only chapter.
 - Relative links in pages that moved are rewritten to the new location (links inside code fences, to web URLs, or to pages
