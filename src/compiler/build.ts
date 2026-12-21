@@ -38,6 +38,18 @@ function writeIfChanged(file: string, text: string) {
   fs.writeFileSync(file, text);
 }
 
+/** Deletes files under `dir` that are not in `keep` (slash-separated paths relative to `dir`), then folders left empty. */
+function prune(dir: string, rel: string, keep: Set<string>) {
+  for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    const full = path.join(dir, r);
+    if (e.isDirectory()) {
+      prune(dir, r, keep);
+      if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+    } else if (!keep.has(r)) fs.rmSync(full, { force: true });
+  }
+}
+
 /** Copies a directory, rewriting only files whose bytes changed and dropping files that no longer exist. */
 function syncDir(from: string, to: string) {
   fs.mkdirSync(to, { recursive: true });
@@ -273,7 +285,8 @@ export function build(opts: BuildOptions): BuildResult {
         const ch = loadChapter(root, slug);
         const sections = cfg.sections[slug] ?? [];
         const dir = path.join(src, slug);
-        const files = new Set<string>();
+        const files = new Set<string>(); // every path written under dir, relative and slash-separated
+        const seen = new Set<string>(); // section names already handled (a name listed twice is built once)
         if (ch) {
           fs.mkdirSync(dir, { recursive: true });
           const res = render(ch.source, `chapters/${slug}/chapter.md`);
@@ -286,7 +299,8 @@ export function build(opts: BuildOptions): BuildResult {
           titleOf.set(slug, cfg.drafts[slug] ?? slug);
         }
         for (const name of sections) {
-          if (files.has(`${name}.md`)) continue;
+          if (seen.has(name)) continue;
+          seen.add(name);
           const key = sectionKey(slug, name);
           const sec = loadSection(root, slug, name);
           if (!sec) {
@@ -294,15 +308,16 @@ export function build(opts: BuildOptions): BuildResult {
             titleOf.set(key, cfg.drafts[key] ?? name);
             continue;
           }
-          fs.mkdirSync(dir, { recursive: true });
+          const target = path.join(dir, `${name}.md`);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
           const sres = render(sec.source, `chapters/${slug}/${name}.md`);
           issues.push(...sres.issues);
-          writeIfChanged(path.join(dir, `${name}.md`), sres.text);
+          writeIfChanged(target, sres.text);
           files.add(`${name}.md`);
           titleOf.set(key, sec.title);
         }
         generated.add(slug);
-        if (fs.existsSync(dir)) for (const e of fs.readdirSync(dir)) if (!files.has(e)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
+        if (fs.existsSync(dir)) prune(dir, "", files);
       }
     }
     const summary = renderSummary(cfg.parts, cfg.sections, { title: (k) => titleOf.get(k) ?? k, isDraft: (k) => draftKeys.has(k) });

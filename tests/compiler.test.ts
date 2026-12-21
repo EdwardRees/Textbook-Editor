@@ -232,3 +232,28 @@ test("nested sections: unlisted nested files warn, exercises/ and dot-folders ar
   assert.equal(warns.length, 1, JSON.stringify(warns));
   assert.match(warns[0].message, /a\/zz\.md.* is not listed/);
 });
+
+test("nested sections: build writes nested pages, SUMMARY indents, prunes stale nested files", () => {
+  const files = { "a.md": "# A\n", "a/x.md": "# X\n\n{{#include ../../code/hello.py}}\n" };
+  const root = withSections(["a", "a/x", "a/y"], files);
+  fs.appendFileSync(path.join(root, "book.toml"), '\n[textbook.drafts]\n"ch01-intro/a/y" = "Y"\n');
+  const res = build({ root, editions: ["student"], mdbook: false });
+  assert.deepEqual(res.issues, []);
+  const out = path.join(root, "build/student/src");
+  assert.ok(fs.existsSync(path.join(out, "ch01-intro/a.md")));
+  assert.ok(fs.existsSync(path.join(out, "ch01-intro/a/x.md")));
+  const sum = fs.readFileSync(path.join(out, "SUMMARY.md"), "utf8");
+  assert.match(sum, /^ {2}- \[A\]\(ch01-intro\/a\.md\)$/m);
+  assert.match(sum, /^ {4}- \[X\]\(ch01-intro\/a\/x\.md\)$/m);
+  assert.match(sum, /^ {4}- \[Y\]\(\)$/m);
+
+  // rename x away: remove from list and files
+  const toml = fs.readFileSync(path.join(root, "book.toml"), "utf8");
+  fs.writeFileSync(path.join(root, "book.toml"), toml.replace(JSON.stringify(["a", "a/x", "a/y"]), JSON.stringify(["a", "a/y"])));
+  fs.rmSync(path.join(root, "chapters/ch01-intro/a/x.md"));
+  const res2 = build({ root, editions: ["student"], mdbook: false, clean: false });
+  assert.deepEqual(res2.issues.filter((i) => i.level === "error"), []);
+  assert.ok(!fs.existsSync(path.join(out, "ch01-intro/a/x.md")));
+  assert.ok(!fs.existsSync(path.join(out, "ch01-intro/a")));
+  assert.ok(fs.existsSync(path.join(out, "ch01-intro/a.md")));
+});
