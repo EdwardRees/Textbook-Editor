@@ -304,6 +304,7 @@ test("commit: a staged add deleted from disk (AD) is dropped and the rest commit
   assert.ok(byPath(s.changes, "tmp.md"), JSON.stringify(s.changes));
   const r = await c.commit(repo, s.changes, "skip vanished");
   assert.equal(r.ok, true, r.message);
+  assert.match(r.message, /Committed 1 change\./);
   assert.deepEqual(headFiles(d), ["a.md"]);
   assert.equal(git(d, "status", "--porcelain").trim(), "");
 });

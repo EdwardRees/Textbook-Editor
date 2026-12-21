@@ -144,7 +144,7 @@ export class GitClient {
         T_COMMIT,
       );
       if (out.code !== 0) return { ok: false, message: describeFailure(out) };
-      const n = picked.length;
+      const n = picked.filter((c) => toCommit.includes(c.path)).length; // AD entries dropped above are not counted
       return { ok: true, message: `Committed ${n} ${n === 1 ? "change" : "changes"}.` };
     } catch (e) {
       return { ok: false, message: String(e) };
