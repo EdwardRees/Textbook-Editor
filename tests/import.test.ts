@@ -158,25 +158,93 @@ test("import: README in a folder names the chapter; nested pages become sections
     { title: "Appendix", chapters: ["exercise_solutions"] },
   ]);
   assert.deepEqual(plan.sections, {
-    "01": ["programming_languages", "data_types", "variables", "exercises-01", "casting", "project"],
-    "02": ["conditional_operators", "boolean-algebra", "truth-tables"],
+    "01": ["programming_languages", "data_types", "variables", "variables/01", "casting", "project"],
+    "02": ["conditional_operators", "boolean-algebra", "boolean-algebra/truth-tables"],
     loops: ["break"],
   });
-  assert.deepEqual(plan.drafts, { "02/boolean-algebra": "Boolean Algebra", "02/truth-tables": "Truth Tables" });
+  assert.deepEqual(plan.drafts, { "02/boolean-algebra": "Boolean Algebra", "02/boolean-algebra/truth-tables": "Truth Tables" });
   const w = plan.warnings.join("\n");
-  assert.match(w, /2 entries nested more than one level below a chapter were flattened/);
+  assert.doesNotMatch(w, /flattened/);
   assert.match(w, /"Loops" has no file in SUMMARY\.md; created a title-only chapter/);
   assert.match(w, /Kept 2 draft entries/);
   applyImport(root);
   assert.equal(fs.readFileSync(path.join(root, "chapters/loops/chapter.md"), "utf8"), "# Loops\n\n");
-  assert.ok(fs.existsSync(path.join(root, "chapters/01/exercises-01.md")));
+  assert.ok(fs.existsSync(path.join(root, "chapters/01/variables/01.md")));
   assert.ok(fs.existsSync(path.join(root, "chapters/01/project.md")));
   // order is the SUMMARY's, not alphabetical (data_types is listed after programming_languages, casting after variables)
   assert.deepEqual(loadConfig(root).sections["01"].slice(0, 3), ["programming_languages", "data_types", "variables"]);
   assert.equal(validate(root).filter((i) => i.level === "error").length, 0);
   // drafts are recorded in book.toml and survive a reload; no file exists for them
-  assert.deepEqual(loadConfig(root).drafts, { "02/boolean-algebra": "Boolean Algebra", "02/truth-tables": "Truth Tables" });
+  assert.deepEqual(loadConfig(root).drafts, { "02/boolean-algebra": "Boolean Algebra", "02/boolean-algebra/truth-tables": "Truth Tables" });
   assert.ok(!fs.existsSync(path.join(root, "chapters/02/boolean-algebra.md")));
+});
+
+function nestedBook(summary: string, pages: Record<string, string>) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-nest-"));
+  const w = (f: string, c: string) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), c); };
+  w("book.toml", '[book]\ntitle = "Nest"\n');
+  w("src/SUMMARY.md", summary);
+  for (const [f, c] of Object.entries(pages)) w(`src/${f}`, c);
+  return root;
+}
+
+test("import keeps SUMMARY nesting as slash-path sections", () => {
+  const root = nestedBook(`# Summary
+
+- [Boolean Algebra](ba/README.md)
+  - [Truth Tables](ba/truth.md)
+  - [Chaining](ba/chain.md)
+    - [Not](ba/chain/not.md)
+    - [And](ba/chain/and.md)
+  - [Laws]()
+    - [De Morgan](ba/laws/dm.md)
+`, {
+    "ba/README.md": "# Boolean Algebra\n",
+    "ba/truth.md": "# Truth Tables\n",
+    "ba/chain.md": "# Chaining\n\nSee [not](./chain/not.md).\n",
+    "ba/chain/not.md": "# Not\n\nSee [and](./and.md) and [truth](../truth.md).\n",
+    "ba/chain/and.md": "# And\n",
+    "ba/laws/dm.md": "# De Morgan\n",
+  });
+  const plan = planImport(root);
+  assert.deepEqual(plan.sections, { ba: ["truth", "chain", "chain/not", "chain/and", "laws", "laws/dm"] });
+  assert.deepEqual(plan.drafts, { "ba/laws": "Laws" });
+  assert.doesNotMatch(plan.warnings.join("\n"), /flattened/);
+  assert.equal(plan.files.find((f) => f.title === "Not")!.section, "chain/not");
+  applyImport(root);
+  assert.equal(fs.readFileSync(path.join(root, "chapters/ba/chain/not.md"), "utf8"), "# Not\n\nSee [and](./and.md) and [truth](../truth.md).\n");
+  assert.ok(fs.existsSync(path.join(root, "chapters/ba/chain/and.md")));
+  assert.ok(fs.existsSync(path.join(root, "chapters/ba/laws/dm.md")));
+  assert.ok(!fs.existsSync(path.join(root, "chapters/ba/laws.md")));
+  assert.deepEqual(loadConfig(root).sections, { ba: ["truth", "chain", "chain/not", "chain/and", "laws", "laws/dm"] });
+  assert.deepEqual(validate(root).filter((i) => i.level === "error"), []);
+});
+
+test("import rewrites links of nested pages that moved; skipped parents hand children to the next ancestor", () => {
+  const root = nestedBook(`# Summary
+
+- [Logic](logic/README.md)
+  - [Gates](logic/gates.md)
+    - [Or](logic/or-gate.md)
+    - [Gone](logic/missing.md)
+      - [Xor](logic/xor.md)
+`, {
+    "logic/README.md": "# Logic\n\nSee [or](./or-gate.md).\n",
+    "logic/gates.md": "# Gates\n\nSee [or](./or-gate.md).\n",
+    "logic/or-gate.md": "# Or\n\nBack to [gates](./gates.md) and [xor](./xor.md).\n",
+    "logic/xor.md": "# Xor\n",
+  });
+  const plan = planImport(root);
+  assert.deepEqual(plan.sections, { logic: ["gates", "gates/or-gate", "gates/xor"] });
+  applyImport(root);
+  assert.match(fs.readFileSync(path.join(root, "chapters/logic/chapter.md"), "utf8"), /\[or\]\(\.\/gates\/or-gate\.md\)/);
+  assert.match(fs.readFileSync(path.join(root, "chapters/logic/gates.md"), "utf8"), /\[or\]\(\.\/gates\/or-gate\.md\)/);
+  const or = fs.readFileSync(path.join(root, "chapters/logic/gates/or-gate.md"), "utf8");
+  assert.match(or, /\[gates\]\(\.\.\/gates\.md\)/);
+  assert.match(or, /\[xor\]\(\.\/xor\.md\)/);
+  assert.deepEqual(validate(root).filter((i) => i.level === "error"), []);
+  const r = build({ root, mdbook: true });
+  assert.ok(r.ok, JSON.stringify(r.issues));
 });
 
 test("import --replace: moves the old chapters/ aside and redoes the import", () => {
