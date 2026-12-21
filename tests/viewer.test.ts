@@ -4,6 +4,7 @@ import {
   chapterUrl, reduceStatus, neededEditions, reconcile, RebuildScheduler, toolCandidates, mergeSettings, lineLevel,
   type ServerStatus, type Timers,
 } from "../app/src/lib/viewer.ts";
+import { jumpTarget } from "../app/src/lib/validation.ts";
 
 test("chapterUrl: chapters are folders (index.html), sections are files beside it", () => {
   assert.equal(chapterUrl(4000, "ch02-loops"), "http://127.0.0.1:4000/ch02-loops/index.html");
@@ -102,4 +103,15 @@ test("lineLevel", () => {
   assert.equal(lineLevel("ERROR chapters/x: bad"), "error");
   assert.equal(lineLevel("WARNING chapters/x: hmm"), "warning");
   assert.equal(lineLevel("[student] done"), "info");
+});
+
+test("chapterUrl: nested section paths keep their slashes, segments are encoded", () => {
+  assert.equal(chapterUrl(8000, "ch", "a/x"), "http://127.0.0.1:8000/ch/a/x.html");
+  assert.equal(chapterUrl(8000, "ch", "a b/x"), "http://127.0.0.1:8000/ch/a%20b/x.html");
+});
+
+test("jumpTarget: nested section paths and exercises", () => {
+  assert.deepEqual(jumpTarget({ file: "chapters/ch/a/x.md" } as any, ["ch"]), { slug: "ch", section: "a/x" });
+  assert.deepEqual(jumpTarget({ file: "chapters/ch/exercises/ex1" } as any, ["ch"]), { slug: "ch", exercise: "ex1" });
+  assert.deepEqual(jumpTarget({ file: "chapters/ch/chapter.md" } as any, ["ch"]), { slug: "ch" });
 });

@@ -2,6 +2,7 @@
 //   src/foo.md           ->  chapters/foo/chapter.md
 //   src/01/README.md     ->  chapters/01/chapter.md       (a README in a folder is named after the folder)
 //   src/01/casting.md    ->  chapters/01/casting.md       (nested SUMMARY entries become sections of their chapter)
+//   src/01/casting/x.md  ->  chapters/01/casting/x.md     (deeper nesting is kept as slash-path sections, "casting/x")
 // with order, parts and sections recorded in book.toml's [textbook] table.
 // Non-destructive: src/ is left untouched and no existing chapter folder is overwritten.
 import fs from "node:fs";
@@ -139,6 +140,14 @@ function sectionNameFor(srcDir: string, chapterDir: string, abs: string): string
   return name || "section";
 }
 
+/** One path segment for a page nested below another section: its file stem, or its folder's name for a README. */
+function leafNameFor(abs: string): string {
+  const stem = path.basename(abs).replace(/\.md$/i, "");
+  const raw = isReadme(stem) ? path.basename(path.dirname(abs)) : stem;
+  const name = raw.replace(/[^\w.-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "");
+  return name || "section";
+}
+
 interface ChapterAcc {
   entry: SummaryEntry;
   abs: string | null;
@@ -169,7 +178,7 @@ export function planImport(root: string, opts: ImportOptions = {}): ImportPlan {
     return abs;
   };
 
-  // depth-0 entries are chapters; everything nested below one (at any depth) becomes one of its sections
+  // depth-0 entries are chapters; everything nested below one (at any depth) becomes one of its sections, keeping its nesting
   const chapters: ChapterAcc[] = [];
   for (const e of parsed.entries) {
     if (e.depth === 0 || !chapters.length || chapters[chapters.length - 1].entry.partIndex !== e.partIndex) {
@@ -180,13 +189,11 @@ export function planImport(root: string, opts: ImportOptions = {}): ImportPlan {
   const files: ImportFile[] = [];
   const parts: Part[] = parsed.parts.map((p) => ({ ...(p.title ? { title: p.title } : {}), chapters: [] as string[] }));
   const sections: Record<string, string[]> = {};
-  let flattened = 0;
   for (const ch of chapters) {
     ch.abs = ch.entry.href ? resolve(ch.entry) : null;
     // resolve children first so a file-less chapter is only kept as a stub file when it has real content below it
-    const kids = ch.children
-      .map((c) => ({ c, abs: c.href ? resolve(c) : null }))
-      .filter((k): k is { c: SummaryEntry; abs: string | null } => !!k.abs || !k.c.href);
+    // skipped links stay in the list (abs null, href set) so their place in the nesting is known
+    const kids = ch.children.map((c) => ({ c, abs: c.href ? resolve(c) : null }));
     const realKids = kids.filter((k): k is { c: SummaryEntry; abs: string } => !!k.abs);
     if (!ch.abs && ch.entry.href) continue; // a broken link: already reported
     const slug = uniqueSlug(ch.abs ? chapterSlugFor(srcDir, ch.abs) : slugify(ch.entry.title), taken);
@@ -197,27 +204,38 @@ export function planImport(root: string, opts: ImportOptions = {}): ImportPlan {
     else files.push({ slug, title: ch.entry.title, from: ch.abs ? path.relative(root, ch.abs) : undefined });
     if (!ch.abs && realKids.length) warnings.push(`"${ch.entry.title}" has no file in SUMMARY.md; created a title-only chapter for its sections.`);
     const chapterDir = ch.abs || realKids.length ? path.dirname(ch.abs ?? realKids[0].abs) : srcDir; // a title-only chapter uses its first page's folder
-    const used = new Set<string>(RESERVED_SECTION_NAMES);
-    const free = (base: string) => {
+    // leaf names already used under each parent path ("" = directly under the chapter)
+    const usedUnder = new Map<string, Set<string>>();
+    const free = (parent: string | null, base: string) => {
       if (RESERVED_SECTION_NAMES.includes(base.toLowerCase())) base += "-page";
-      const name = uniqueSlug(base, used);
-      used.add(name);
-      return name;
+      const used = usedUnder.get(parent ?? "") ?? new Set<string>(RESERVED_SECTION_NAMES);
+      usedUnder.set(parent ?? "", used);
+      const leaf = uniqueSlug(base, used);
+      used.add(leaf);
+      return parent ? `${parent}/${leaf}` : leaf;
     };
-    for (const { c, abs } of kids) {
-      if (c.depth > 1) flattened++;
-      if (!abs) {
-        const name = free(slugify(c.title));
-        drafts[sectionKey(slug, name)] = c.title;
-        (sections[slug] ??= []).push(name);
-        continue;
-      }
-      const name = free(sectionNameFor(srcDir, chapterDir, abs));
-      files.push({ slug, section: name, title: c.title, from: path.relative(root, abs) });
+    // SUMMARY nesting becomes slash paths: each entry hangs under its nearest surviving ancestor
+    const stack: { depth: number; name: string }[] = [];
+    const survives = (k: { c: SummaryEntry; abs: string | null }) => !(k.c.href && !k.abs);
+    /** Whether kid `i` keeps at least one surviving entry nested below it. */
+    const hasChildren = (i: number) => {
+      for (let j = i + 1; j < kids.length && kids[j].c.depth > kids[i].c.depth; j++) if (survives(kids[j])) return true;
+      return false;
+    };
+    for (const [i, { c, abs }] of kids.entries()) {
+      while (stack.length && stack[stack.length - 1].depth >= c.depth) stack.pop();
+      if (c.href && !abs) continue; // a skipped link (already reported) is not an ancestor
+      const parent = stack.length ? stack[stack.length - 1].name : null;
+      let base = !abs ? slugify(c.title) : parent ? leafNameFor(abs) : sectionNameFor(srcDir, chapterDir, abs);
+      // chapters/<slug>/exercises/ is the chapter's exercises folder: a top-level "exercises" page can't have children there
+      if (!parent && base.toLowerCase() === "exercises" && hasChildren(i)) base = "exercises-page";
+      const name = free(parent, base);
+      stack.push({ depth: c.depth, name });
       (sections[slug] ??= []).push(name);
+      if (!abs) drafts[sectionKey(slug, name)] = c.title;
+      else files.push({ slug, section: name, title: c.title, from: path.relative(root, abs) });
     }
   }
-  if (flattened) warnings.push(`${flattened} entr${flattened === 1 ? "y" : "ies"} nested more than one level below a chapter were flattened into that chapter's section list.`);
   const draftCount = Object.keys(drafts).length;
   if (draftCount) {
     const shown = Object.values(drafts).slice(0, 5).map((d) => `"${d}"`).join(", ");
@@ -267,9 +285,9 @@ export function applyImport(root: string, opts: ImportOptions = {}): ImportPlan 
     const source = f.from ? rewriteLinks(raw, path.resolve(root, f.from), builtPath(f), newRelByOldAbs) : raw;
     // Titles come from the first `# Heading`; keep the SUMMARY title when the file has none.
     const text = /^#[ \t]+\S/m.test(source) ? source : `# ${f.title}\n\n${source}`;
-    const dir = path.join(chaptersDir, f.slug);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, f.section ? `${f.section}.md` : "chapter.md"), text);
+    const file = path.join(chaptersDir, f.slug, f.section ? `${f.section}.md` : "chapter.md");
+    fs.mkdirSync(path.dirname(file), { recursive: true }); // nested sections live in subfolders (chain/not.md)
+    fs.writeFileSync(file, text);
   }
   const tomlPath = path.join(root, "book.toml");
   const original = fs.existsSync(tomlPath) ? fs.readFileSync(tomlPath, "utf8") : `[book]\ntitle = ${JSON.stringify(path.basename(root))}\n`;

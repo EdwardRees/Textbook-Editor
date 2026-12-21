@@ -195,3 +195,91 @@ test("drafts: outline-only chapters and sections validate, build as [Title](), a
   assert.match(sum2, /\[Boolean Algebra\]\(boolean-algebra\/README\.md\)/);
   assert.match(sum2, /\[Loops\]\(ch01-intro\/loops\.md\)/);
 });
+
+const withSections = (list: string[], files: Record<string, string> = {}) => {
+  const root = tmpProject();
+  fs.rmSync(path.join(root, "chapters/ch01-intro/why-python.md"));
+  fs.rmSync(path.join(root, "chapters/ch01-intro/why-python"), { recursive: true, force: true });
+  const toml = fs.readFileSync(path.join(root, "book.toml"), "utf8");
+  fs.writeFileSync(path.join(root, "book.toml"), toml.replace(/^ch01-intro = .*$/m, `ch01-intro = ${JSON.stringify(list)}`));
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, "chapters/ch01-intro", rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, "chapters/ch01-intro", rel), text);
+  }
+  return root;
+};
+
+test("nested sections: a parent-first list validates cleanly", () => {
+  const root = withSections(["a", "a/x"], { "a.md": "# A\n", "a/x.md": "# X\n" });
+  assert.deepEqual(validate(root), []);
+});
+
+test("nested sections: a child needs its parent listed before it", () => {
+  const files = { "a.md": "# A\n", "a/x.md": "# X\n" };
+  for (const list of [["a/x"], ["a/x", "a"]]) {
+    const errs = validate(withSections(list, files)).filter((i) => i.level === "error");
+    assert.ok(errs.some((i) => /parent "a"/.test(i.message)), JSON.stringify(errs));
+  }
+});
+
+test("nested sections: a child must directly follow its parent", () => {
+  const files = { "a.md": "# A\n", "b.md": "# Bee\n", "a/b.md": "# Beta\n", "a/x.md": "# X\n", "b/y.md": "# Y\n" };
+  const errs = validate(withSections(["a", "b", "a/b"], files)).filter((i) => i.level === "error");
+  assert.equal(errs.length, 1, JSON.stringify(errs));
+  assert.match(errs[0].message, /"a\/b".*parent "a".*directly follow/);
+  assert.deepEqual(validate(withSections(["a", "a/x", "b", "b/y"], files)).filter((i) => i.level === "error"), []);
+});
+
+test("nested sections: nothing may nest under a top-level exercises section", () => {
+  const files = { "exercises.md": "# Exercises\n", "exercises/x.md": "# X\n" };
+  const errs = validate(withSections(["exercises", "exercises/x"], files)).filter((i) => i.level === "error");
+  assert.equal(errs.length, 1, JSON.stringify(errs));
+  assert.match(errs[0].message, /"exercises\/x".*exercises/);
+  assert.match(errs[0].message, /exercises folder/);
+  assert.deepEqual(validate(withSections(["exercises"], { "exercises.md": "# Exercises\n" })), []);
+});
+
+test("nested sections: a page without a heading is titled by its leaf name", () => {
+  const root = withSections(["a", "a/x"], { "a.md": "# A\n", "a/x.md": "no heading\n" });
+  const res = build({ root, editions: ["student"], mdbook: false });
+  assert.deepEqual(res.issues.filter((i) => i.level === "error"), []);
+  const sum = fs.readFileSync(path.join(root, "build/student/src/SUMMARY.md"), "utf8");
+  assert.match(sum, /^ {4}- \[x\]\(ch01-intro\/a\/x\.md\)$/m);
+});
+
+test("nested sections: reserved segments are not allowed", () => {
+  const issues = validate(withSections(["a", "a/readme"], { "a.md": "# A\n" }));
+  assert.ok(issues.some((i) => i.level === "error" && /not allowed/.test(i.message)));
+});
+
+test("nested sections: unlisted nested files warn, exercises/ and dot-folders are skipped", () => {
+  const root = withSections(["a"], { "a.md": "# A\n", "a/zz.md": "# Z\n", "exercises/ignored.md": "x\n", ".hidden/h.md": "x\n" });
+  const warns = validate(root).filter((i) => i.level === "warning");
+  assert.equal(warns.length, 1, JSON.stringify(warns));
+  assert.match(warns[0].message, /a\/zz\.md.* is not listed/);
+});
+
+test("nested sections: build writes nested pages, SUMMARY indents, prunes stale nested files", () => {
+  const files = { "a.md": "# A\n", "a/x.md": "# X\n\n{{#include ../../code/hello.py}}\n" };
+  const root = withSections(["a", "a/x", "a/y"], files);
+  fs.appendFileSync(path.join(root, "book.toml"), '\n[textbook.drafts]\n"ch01-intro/a/y" = "Y"\n');
+  const res = build({ root, editions: ["student"], mdbook: false });
+  assert.deepEqual(res.issues, []);
+  const out = path.join(root, "build/student/src");
+  assert.ok(fs.existsSync(path.join(out, "ch01-intro/a.md")));
+  assert.ok(fs.existsSync(path.join(out, "ch01-intro/a/x.md")));
+  const sum = fs.readFileSync(path.join(out, "SUMMARY.md"), "utf8");
+  assert.match(sum, /^ {2}- \[A\]\(ch01-intro\/a\.md\)$/m);
+  assert.match(sum, /^ {4}- \[X\]\(ch01-intro\/a\/x\.md\)$/m);
+  assert.match(sum, /^ {4}- \[Y\]\(\)$/m);
+
+  // rename x away: remove from list and files
+  const toml = fs.readFileSync(path.join(root, "book.toml"), "utf8");
+  fs.writeFileSync(path.join(root, "book.toml"), toml.replace(JSON.stringify(["a", "a/x", "a/y"]), JSON.stringify(["a", "a/y"])));
+  fs.rmSync(path.join(root, "chapters/ch01-intro/a/x.md"));
+  const res2 = build({ root, editions: ["student"], mdbook: false, clean: false });
+  assert.deepEqual(res2.issues.filter((i) => i.level === "error"), []);
+  assert.ok(!fs.existsSync(path.join(out, "ch01-intro/a/x.md")));
+  assert.ok(!fs.existsSync(path.join(out, "ch01-intro/a")));
+  assert.ok(fs.existsSync(path.join(out, "ch01-intro/a.md")));
+});

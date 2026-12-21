@@ -13,7 +13,7 @@ export type ServerStatus = "stopped" | "starting" | "building" | "ready" | "erro
 export function chapterUrl(port: number, slug: string | null, section: string | null = null): string {
   const base = `http://127.0.0.1:${port}/`;
   if (!slug) return base;
-  return `${base}${encodeURIComponent(slug)}/${section ? encodeURIComponent(section) + ".html" : "index.html"}`;
+  return `${base}${encodeURIComponent(slug)}/${section ? section.split("/").map(encodeURIComponent).join("/") + ".html" : "index.html"}`;
 }
 
 export interface StatusEvent {

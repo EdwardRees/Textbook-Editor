@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { isValidSectionName, loadChapter, loadConfig, loadSection, stripTextbook } from "./config.ts";
+import { isValidSectionPath, loadChapter, loadConfig, loadSection, stripTextbook } from "./config.ts";
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
 import { fixReadmeLinks } from "./links.ts";
-import { renderSummary, sectionKey } from "../../app/src/lib/bookModel.ts";
+import { missingParents, nestedUnderExercises, renderSummary, sectionKey, sectionLeaf, separatedChildren } from "../../app/src/lib/bookModel.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
 
 export interface BuildOptions {
@@ -36,6 +36,18 @@ function writeIfChanged(file: string, text: string) {
     /* new file */
   }
   fs.writeFileSync(file, text);
+}
+
+/** Deletes files under `dir` that are not in `keep` (slash-separated paths relative to `dir`), then folders left empty. */
+function prune(dir: string, rel: string, keep: Set<string>) {
+  for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    const full = path.join(dir, r);
+    if (e.isDirectory()) {
+      prune(dir, r, keep);
+      if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+    } else if (!keep.has(r)) fs.rmSync(full, { force: true });
+  }
 }
 
 /** Copies a directory, rewriting only files whose bytes changed and dropping files that no longer exist. */
@@ -171,8 +183,12 @@ export function validate(root: string): Issue[] {
     const seenSections = new Set<string>();
     for (const name of sections) {
       const rel = `chapters/${slug}/${name}.md`;
-      if (!isValidSectionName(name)) {
-        issues.push({ level: "error", file: `chapters/${slug}`, message: `section name "${name}" of chapter "${slug}" is not allowed (use a plain file name without folders, not chapter/readme/index/summary)` });
+      if (nestedUnderExercises(name)) {
+        issues.push({ level: "error", file: `chapters/${slug}`, message: `section "${name}" of chapter "${slug}" is not allowed: nothing can be nested under a top-level "exercises" section, because chapters/${slug}/exercises/ is the chapter's exercises folder (rename the parent section)` });
+        continue;
+      }
+      if (!isValidSectionPath(name)) {
+        issues.push({ level: "error", file: `chapters/${slug}`, message: `section name "${name}" of chapter "${slug}" is not allowed (use plain file names, nested with "/", not chapter/readme/index/summary)` });
         continue;
       }
       if (seenSections.has(name)) {
@@ -188,15 +204,30 @@ export function validate(root: string): Issue[] {
       }
       checkPage(rel, sec.source, outRelPath(slug, name));
     }
-    try {
-      for (const f of fs.readdirSync(path.join(chaptersDir, slug), { withFileTypes: true })) {
-        if (!f.isFile() || !/\.md$/i.test(f.name) || f.name === "chapter.md") continue;
-        const name = f.name.replace(/\.md$/i, "");
-        if (!seenSections.has(name)) {
-          issues.push({ level: "warning", file: `chapters/${slug}/${f.name}`, message: `${f.name} in chapter "${slug}" is not listed under [textbook.sections] in book.toml, so it is not built` });
+    const validSections = sections.filter(isValidSectionPath);
+    for (const { name, parent } of missingParents(validSections)) {
+      issues.push({ level: "error", file: `chapters/${slug}/${name}.md`, message: `section "${name}" of chapter "${slug}" needs its parent "${parent}" listed before it` });
+    }
+    for (const { name, parent } of separatedChildren(validSections)) {
+      issues.push({ level: "error", file: `chapters/${slug}/${name}.md`, message: `section "${name}" of chapter "${slug}" must directly follow its parent "${parent}" (a parent is directly followed by all its nested sections)` });
+    }
+    const walk = (rel: string) => {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(path.join(chaptersDir, slug, rel), { withFileTypes: true });
+      } catch { return; /* unreadable chapter folder: reported elsewhere */ }
+      for (const f of entries) {
+        const relName = rel ? `${rel}/${f.name}` : f.name;
+        if (f.isDirectory()) {
+          if (!f.name.startsWith(".") && !(rel === "" && f.name === "exercises")) walk(relName);
+        } else if (f.isFile() && /\.md$/i.test(f.name) && relName !== "chapter.md") {
+          if (!seenSections.has(relName.replace(/\.md$/i, ""))) {
+            issues.push({ level: "warning", file: `chapters/${slug}/${relName}`, message: `${relName} in chapter "${slug}" is not listed under [textbook.sections] in book.toml, so it is not built` });
+          }
         }
       }
-    } catch { /* unreadable chapter folder: reported elsewhere */ }
+    };
+    walk("");
     const exDir = path.join(chaptersDir, slug, "exercises");
     if (fs.existsSync(exDir)) {
       for (const d of fs.readdirSync(exDir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
@@ -262,7 +293,8 @@ export function build(opts: BuildOptions): BuildResult {
         const ch = loadChapter(root, slug);
         const sections = cfg.sections[slug] ?? [];
         const dir = path.join(src, slug);
-        const files = new Set<string>();
+        const files = new Set<string>(); // every path written under dir, relative and slash-separated
+        const seen = new Set<string>(); // section names already handled (a name listed twice is built once)
         if (ch) {
           fs.mkdirSync(dir, { recursive: true });
           const res = render(ch.source, `chapters/${slug}/chapter.md`);
@@ -275,23 +307,25 @@ export function build(opts: BuildOptions): BuildResult {
           titleOf.set(slug, cfg.drafts[slug] ?? slug);
         }
         for (const name of sections) {
-          if (files.has(`${name}.md`)) continue;
+          if (seen.has(name)) continue;
+          seen.add(name);
           const key = sectionKey(slug, name);
           const sec = loadSection(root, slug, name);
           if (!sec) {
             draftKeys.add(key); // validate guarantees a draft entry exists for a missing file
-            titleOf.set(key, cfg.drafts[key] ?? name);
+            titleOf.set(key, cfg.drafts[key] ?? sectionLeaf(name));
             continue;
           }
-          fs.mkdirSync(dir, { recursive: true });
+          const target = path.join(dir, `${name}.md`);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
           const sres = render(sec.source, `chapters/${slug}/${name}.md`);
           issues.push(...sres.issues);
-          writeIfChanged(path.join(dir, `${name}.md`), sres.text);
+          writeIfChanged(target, sres.text);
           files.add(`${name}.md`);
           titleOf.set(key, sec.title);
         }
         generated.add(slug);
-        if (fs.existsSync(dir)) for (const e of fs.readdirSync(dir)) if (!files.has(e)) fs.rmSync(path.join(dir, e), { recursive: true, force: true });
+        if (fs.existsSync(dir)) prune(dir, "", files);
       }
     }
     const summary = renderSummary(cfg.parts, cfg.sections, { title: (k) => titleOf.get(k) ?? k, isDraft: (k) => draftKeys.has(k) });

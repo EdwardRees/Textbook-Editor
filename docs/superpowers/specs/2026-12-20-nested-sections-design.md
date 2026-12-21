@@ -12,7 +12,7 @@ link handling, the viewer URL and mdBook import.
 
 ## Storage
 - A section name is a slash path: `"chaining-conditions/not"`. `[textbook.sections]` stays a flat ordered list per chapter.
-- Depth = number of slashes. Children follow their parent in list order. A parent must itself be in the list (error otherwise, naming the missing parent).
+- Depth = number of slashes. Children follow their parent in list order: a parent is directly followed by its descendants (error otherwise, naming the parent). A parent must itself be in the list (error otherwise, naming the missing parent).
 - Files: `chapters/<slug>/chaining-conditions.md` (parent page) and `chapters/<slug>/chaining-conditions/not.md` (child).
 - Each segment obeys today's rule: plain file stem, not chapter/readme/index/summary.
 - Build output: `src/<slug>/chaining-conditions.md`, `src/<slug>/chaining-conditions/not.md`; SUMMARY.md indents by depth.

@@ -20,8 +20,8 @@
   import { markerInsertion } from "./lib/exerciseModel.ts";
   import { ViewerSession } from "./lib/session.svelte.ts";
   import {
-    parseParts, parseSections, parseDrafts, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, addSection, moveSection,
-    allSlugs, slugify, uniqueSlug, extractTitle, renderSummary, sectionKey, newSectionName, removeSection, removeChapter, isStubPage, type Part, type Sections, type Drafts,
+    parseParts, parseSections, parseDrafts, parseTitle, parseLeakMarkers, setLeakMarkers, serializeParts, addChapter, addChildSection, moveSection,
+    allSlugs, slugify, uniqueSlug, extractTitle, renderSummary, sectionKey, newSectionName, removeSection, removeChapter, isStubPage, sectionSubtree, type Part, type Sections, type Drafts,
   } from "./lib/bookModel.ts";
   import {
     pickProjectFolder, checkAccess, getLastProject, setLastProject, readBook, writeBook, readChapter, writeChapter,
@@ -37,6 +37,8 @@
   /** outline-only entries (no file yet), keyed by chapter slug or "<slug>/<section>" */
   let drafts: Drafts = $state({});
   let showOutline = $state(false);
+  /** last segment of a section path ("chaining-conditions/not" -> "not"), used when a page has no title */
+  const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
   let selected: string | null = $state(null);
   /** a section of the selected chapter (chapters/<selected>/<name>.md); null = the chapter text itself */
   let selectedSection: string | null = $state(null);
@@ -224,7 +226,7 @@
         if (my !== selectToken || root !== r) return;
         const { [key]: _started, ...rest } = drafts;
         await persist(parts, sections, rest);
-        titles[key] = extractTitle(text, section ?? slug);
+        titles[key] = extractTitle(text, section ? leafName(section) : slug);
       } else {
         text = section ? await readSection(r, slug, section) : await readChapter(r, slug);
       }
@@ -253,20 +255,21 @@
     session.requestValidation();
   }
 
-  async function newSection(slug: string, title: string, outline = false) {
+  /** Adds a section to a chapter; `parent` = the section path to nest it under (null = top level). */
+  async function newSection(slug: string, title: string, outline = false, parent: string | null = null) {
     error = "";
     try {
       if (outline) {
         // outline only: list it in book.toml with its title, create no file
-        const name = newSectionName(title, sections[slug] ?? []);
-        await persist(parts, addSection(sections, slug, name), { ...drafts, [sectionKey(slug, name)]: title });
+        const name = newSectionName(title, sections[slug] ?? [], parent);
+        await persist(parts, addChildSection(sections, slug, parent, name), { ...drafts, [sectionKey(slug, name)]: title });
         return;
       }
       if (!(await flushEditors())) return;
       const r = root!;
-      const { name, text } = await createSection(r, slug, title, sections[slug] ?? []);
-      await persist(parts, addSection(sections, slug, name));
-      titles[`${slug}/${name}`] = extractTitle(text, name);
+      const { name, text } = await createSection(r, slug, title, sections[slug] ?? [], parent);
+      await persist(parts, addChildSection(sections, slug, parent, name));
+      titles[sectionKey(slug, name)] = extractTitle(text, leafName(name));
       selectToken++;
       selected = slug;
       selectedSection = name;
@@ -277,10 +280,11 @@
   }
 
   /**
-   * Removes a chapter (section = null) or section.
+   * Removes a chapter (section = null) or section. A section goes together with its nested sections.
    *  entry  - out of the outline/book; its file, if any, stays on disk
-   *  delete - also deletes the section's file (chapters are never deleted from disk here)
-   *  undo   - back to an outline-only entry: the page is deleted only while it is still just its heading
+   *  delete - also deletes the section's file and its nested sections' files (chapters are never deleted from disk here)
+   *  undo   - back to an outline-only entry: the page is deleted only while it is still just its heading (this one
+   *           page only; its nested sections stay as they are)
    */
   async function removeEntry(slug: string, section: string | null, mode: "entry" | "delete" | "undo") {
     error = "";
@@ -289,9 +293,10 @@
     try {
       if (!(await flushEditors())) return;
       const isDraft = key in drafts;
+      const fallback = section ? leafName(section) : slug;
       if (mode === "undo" && !isDraft) {
         const text = section ? await readSection(r, slug, section) : await readChapter(r, slug);
-        const title = titles[key] ?? drafts[key] ?? section ?? slug;
+        const title = titles[key] ?? drafts[key] ?? fallback;
         if (text != null && !isStubPage(text, title)) {
           error = `"${title}" has text in it, so it can't go back to an outline entry without losing that text. Use "Remove from book" to keep the file, or "Delete file".`;
           return;
@@ -301,20 +306,26 @@
           return;
         }
       }
-      const open = selected === slug && (!section || selectedSection === section);
-      if (open || (!section && selected === slug)) {
+      // the section and everything nested under it (just the one page for undo)
+      const list = sections[slug] ?? [];
+      const at = section ? list.indexOf(section) : -1;
+      const subtree = !section ? [] : mode === "undo" || at < 0 ? [section] : list.slice(...sectionSubtree(list, at));
+      const open = selected === slug && (!section || (selectedSection !== null && subtree.includes(selectedSection)));
+      if (open) {
         selectToken++; // the page is going away: close the editor first so it cannot save the file back
         selected = null;
         selectedSection = null;
         content = null;
       }
       if (mode === "undo") {
-        const title = titles[key] ?? drafts[key] ?? section ?? slug;
+        const title = titles[key] ?? drafts[key] ?? fallback;
         if (!isDraft) await deletePage(r, slug, section);
         await persist(parts, sections, { ...drafts, [key]: title });
         return;
       }
-      if (mode === "delete" && section && !isDraft) await deletePage(r, slug, section);
+      if (mode === "delete") {
+        for (const name of subtree) if (!(sectionKey(slug, name) in drafts)) await deletePage(r, slug, name);
+      }
       if (section) {
         const next = removeSection(sections, drafts, slug, section);
         await persist(parts, next.sections, next.drafts);
@@ -360,7 +371,7 @@
   async function saveCurrent(r: string, slug: string, section: string | null, text: string) {
     if (section) await writeSection(r, slug, section, text);
     else await writeChapter(r, slug, text);
-    if (root === r) titles[section ? `${slug}/${section}` : slug] = extractTitle(text, section ?? slug);
+    if (root === r) titles[section ? sectionKey(slug, section) : slug] = extractTitle(text, section ? leafName(section) : slug);
     session.onSaved();
   }
 

@@ -8,6 +8,7 @@ import {
   setLeakMarkers,
   parseParts, parseSections, parseTitle, serializeParts, addSection, moveSection, newSectionName, isValidSectionName, moveChapter, movePart, slugify, uniqueSlug,
   addChapter, extractTitle, newChapterMarkdown, parseDrafts, renderSummary, removeSection, removeChapter, isStubPage,
+  sectionDepth, sectionParent, isValidSectionPath, missingParents, separatedChildren, addChildSection, canMoveSection,
 } from "../app/src/lib/bookModel.ts";
 
 const SRC = `# keep me
@@ -204,4 +205,72 @@ test("isStubPage: only an untouched heading counts as empty", () => {
   assert.ok(isStubPage("", "X"));
   assert.ok(!isStubPage("# Boolean Algebra\n\nAND, OR\n", "Boolean Algebra"));
   assert.ok(!isStubPage("# Other\n", "Boolean Algebra"));
+});
+
+test("sectionDepth / sectionParent / isValidSectionPath", () => {
+  assert.equal(sectionDepth("a"), 0);
+  assert.equal(sectionDepth("a/b/c"), 2);
+  assert.equal(sectionParent("a/b"), "a");
+  assert.equal(sectionParent("a"), null);
+  assert.equal(isValidSectionPath("a/b"), true);
+  for (const bad of ["a//b", "a/readme", "/a", "a/b.md"]) assert.equal(isValidSectionPath(bad), false, bad);
+  // chapters/<slug>/exercises/ holds the chapter's exercises: a top-level "exercises" page is fine, nothing may nest under it
+  for (const ok of ["exercises", "Exercises", "a/exercises", "a/exercises/x"]) assert.equal(isValidSectionPath(ok), true, ok);
+  for (const bad of ["exercises/x", "Exercises/x", "EXERCISES/x/y"]) assert.equal(isValidSectionPath(bad), false, bad);
+});
+
+test("moveSection moves whole subtrees among siblings", () => {
+  const list = ["a", "a/x", "a/y", "b", "b/z"];
+  const sec = { ch: list };
+  assert.deepEqual(moveSection(sec, "ch", 0, 1).ch, ["b", "b/z", "a", "a/x", "a/y"]);
+  assert.equal(moveSection(sec, "ch", 1, -1), sec);
+  assert.deepEqual(moveSection(sec, "ch", 1, 1).ch, ["a", "a/y", "a/x", "b", "b/z"]);
+  assert.deepEqual(moveSection(sec, "ch", 3, -1).ch, ["b", "b/z", "a", "a/x", "a/y"]);
+  assert.equal(moveSection(sec, "ch", 2, 1), sec);
+  assert.equal(canMoveSection(list, 0, 1), true);
+  assert.equal(canMoveSection(list, 1, -1), false);
+  assert.equal(canMoveSection(list, 2, 1), false);
+});
+
+test("addChildSection inserts after the last descendant of the parent", () => {
+  assert.deepEqual(addChildSection({ ch: ["a", "a/x", "b"] }, "ch", "a", "a/y").ch, ["a", "a/x", "a/y", "b"]);
+  assert.deepEqual(addChildSection({ ch: ["a"] }, "ch", null, "b").ch, ["a", "b"]);
+});
+
+test("removeSection removes descendants and their drafts", () => {
+  const drafts = { "ch/a": "A", "ch/a/x": "X", "ch/a/x/q": "Q", "ch/b": "B" };
+  const r = removeSection({ ch: ["a", "a/x", "a/x/q", "b"] }, drafts, "ch", "a");
+  assert.deepEqual(r.sections.ch, ["b"]);
+  assert.deepEqual(r.drafts, { "ch/b": "B" });
+  assert.deepEqual(removeSection({ ch: ["a", "a/x", "a/x/q", "b"] }, {}, "ch", "a/x").sections.ch, ["a", "b"]);
+});
+
+test("newSectionName nests under a parent", () => {
+  assert.equal(newSectionName("Not", ["chaining/not"], "chaining"), "chaining/not-2");
+  assert.equal(newSectionName("Not", [], "chaining"), "chaining/not");
+  assert.equal(newSectionName("README", [], "chaining"), "chaining/readme-page");
+});
+
+test("missingParents", () => {
+  assert.equal(missingParents(["a/b", "a"]).length, 1);
+  assert.deepEqual(missingParents(["x/y"]), [{ name: "x/y", parent: "x" }]);
+  assert.deepEqual(missingParents(["a", "a/b"]), []);
+});
+
+test("separatedChildren: descendants must directly follow their parent", () => {
+  assert.deepEqual(separatedChildren(["a", "b", "a/b"]), [{ name: "a/b", parent: "a" }]);
+  assert.deepEqual(separatedChildren(["a", "b", "a/b", "a/c"]), [{ name: "a/b", parent: "a" }]);
+  assert.deepEqual(separatedChildren(["a", "a/x", "b", "a/x/q"]), [{ name: "a/x/q", parent: "a/x" }]);
+  assert.deepEqual(separatedChildren(["a", "a/x", "b", "b/y"]), []);
+  assert.deepEqual(separatedChildren(["a", "a/x", "a/x/q", "a/y"]), []);
+  assert.deepEqual(separatedChildren(["x/y"]), []); // a missing parent is reported by missingParents only
+  assert.deepEqual(separatedChildren(["a/b", "a"]), []);
+});
+
+test("renderSummary nests sections by depth", () => {
+  const out = renderSummary([{ chapters: ["ch"] }], { ch: ["a", "a/x", "a/x/q"] }, {
+    title: (k) => ({ "ch/a": "A", "ch/a/x": "X", "ch/a/x/q": "Q" } as any)[k] ?? k,
+    isDraft: (k) => k === "ch/a/x/q",
+  });
+  assert.ok(out.includes("  - [A](ch/a.md)\n    - [X](ch/a/x.md)\n      - [Q]()"));
 });

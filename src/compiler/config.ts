@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse } from "smol-toml";
+import { isValidSectionPath, sectionLeaf } from "../../app/src/lib/bookModel.ts";
 import type { BookConfig, Chapter } from "./types.ts";
 
 /**
@@ -18,9 +19,10 @@ import type { BookConfig, Chapter } from "./types.ts";
  *
  *   # or just a flat `chapters = [...]` under [textbook] (one untitled part)
  *
- *   # optional subsections: chapters/<slug>/<name>.md, listed in order per chapter
+ *   # optional subsections: chapters/<slug>/<name>.md, listed in order per chapter.
+ *   # A slash path nests a section under another one (chapters/<slug>/casting/implicit.md); parents are listed first.
  *   [textbook.sections]
- *   "01" = ["casting", "data_types"]
+ *   "01" = ["casting", "casting/implicit", "data_types"]
  *
  *   # optional outline-only entries (SUMMARY.md's `[Title]()`): listed in parts/sections but no file yet
  *   [textbook.drafts]
@@ -57,20 +59,19 @@ export function loadConfig(root: string): BookConfig {
   };
 }
 
-/** Section file names: plain file stems (no folders), never the names the build uses for the chapter itself. */
+/** Section file names: plain file stems, never the names the build uses for the chapter itself. */
 export const RESERVED_SECTION_NAMES = ["chapter", "readme", "index", "summary"];
-export function isValidSectionName(name: string): boolean {
-  return /^[A-Za-z0-9][\w.-]*$/.test(name) && !/\.md$/i.test(name) && !RESERVED_SECTION_NAMES.includes(name.toLowerCase());
-}
+/** Section paths (`a/b/c`): the same rule as the app (app/src/lib/bookModel.ts). */
+export { isValidSectionPath };
 
-/** A section of a chapter: chapters/<slug>/<name>.md. `slug` of the result is the section name. */
+/** A section of a chapter: chapters/<slug>/<name>.md (`name` may be a slash path). `slug` of the result is the section name. */
 export function loadSection(root: string, slug: string, name: string): Chapter | null {
   const dir = path.join(root, "chapters", slug);
-  const file = path.join(dir, `${name}.md`);
-  if (!isValidSectionName(name) || !fs.existsSync(file)) return null;
+  const file = path.join(dir, ...name.split("/").slice(0, -1), `${name.split("/").pop()}.md`);
+  if (!isValidSectionPath(name) || !fs.existsSync(file)) return null;
   const source = fs.readFileSync(file, "utf8");
   const m = source.match(/^#\s+(.+)$/m);
-  return { slug: name, dir, source, title: m ? m[1].trim() : name };
+  return { slug: name, dir, source, title: m ? m[1].trim() : sectionLeaf(name) };
 }
 
 /**
