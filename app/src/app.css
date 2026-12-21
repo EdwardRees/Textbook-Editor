@@ -149,6 +149,17 @@ button.chapter { width: 100%; text-align: left; background: none; border: none; 
 .vlist li { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; padding: 6px 10px; }
 .vlist li.error .lvl { color: var(--err); } .vlist li.warning .lvl { color: var(--warn); } .lvl { font-weight: 600; font-size: 11px; text-transform: uppercase; }
 .vlist .where { font-size: 11px; } .vlist .msg { flex: 1 1 280px; }
+/* git panel (reuses .vpanel/.vhead/.vlist) */
+.gbody { overflow: auto; display: flex; flex-direction: column; min-height: 0; }
+.gnote { margin: 6px 10px; font-size: 13px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .gnote.err { color: var(--err); } .warnt { color: var(--warn); }
+.gtabs { display: flex; gap: 4px; padding: 6px 10px 0; } .gtabs button.active { border-color: var(--accent); color: var(--accent); }
+.vlist.glist, .vlist.glog { overflow: visible; } .vlist .grow, .vlist .ghead { padding: 3px 10px; align-items: center; flex-wrap: nowrap; }
+.gkind { width: 1.2em; text-align: center; } .gkind.conflicted { color: var(--err); } .gkind.untracked, .gkind.added { color: var(--ok); } .gkind.deleted { color: var(--warn); }
+.glink { background: none; border: none; padding: 0; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .glink:hover { text-decoration: underline; }
+.vlist li.gdiff { padding: 0 10px 6px; display: block; } .gdiff pre { margin: 0; max-height: 280px; overflow: auto; font-size: 11px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; white-space: pre; }
+.gcommit { padding: 6px 10px; border-top: 1px solid var(--border); } .gcommit textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; resize: vertical; }
+.gactions { display: flex; gap: 8px; margin-top: 6px; } .gsub { margin: 8px 10px 0; font-size: 12px; color: var(--muted); font-weight: 600; }
+.gbadge { margin-left: 4px; font-size: 11px; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 6px; }
 .muted { color: var(--muted); }
 .overlay { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
 .dialog { width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }

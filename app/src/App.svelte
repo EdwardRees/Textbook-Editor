@@ -9,6 +9,8 @@
   import BuildLog from "./BuildLog.svelte";
   import OutlinePanel from "./OutlinePanel.svelte";
   import ValidationPanel from "./ValidationPanel.svelte";
+  import GitPanel from "./GitPanel.svelte";
+  import { GitSession } from "./lib/gitSession.svelte.ts";
   import SettingsDialog from "./SettingsDialog.svelte";
   import { countIssues, type JumpTarget } from "./lib/validation.ts";
   import {
@@ -50,6 +52,9 @@
   let showCode = $state(false);
   let codePanel: CodePanel | undefined = $state();
   let showValidation = $state(false);
+  let showGit = $state(false);
+  /** bumped to remount the open page's editors with content re-read from disk (after a pull) */
+  let pageEpoch = $state(0);
   let showSettings = $state(false);
   let firstRun = $state(false);
   let global: GlobalSettings = $state(loadGlobalSettings());
@@ -60,6 +65,7 @@
   let importOffer: { chapters: number; sections: number; warnings: string[] } | null = $state(null);
   let importing = $state(false);
   const session = new ViewerSession();
+  const gitSession = new GitSession();
   const waka = new WakaTimeTracker(sendHeartbeat);
 
   /** Re-reads the WakaTime settings (and looks for wakatime-cli when enabled) for the current project. */
@@ -105,6 +111,7 @@
       showExercises = false;
       showCode = false;
       showValidation = false;
+      showGit = false;
       showOutline = false;
       focus = null;
       importOffer = null;
@@ -112,6 +119,7 @@
         .catch((e) => (error = `Viewer could not start: ${e}`)) // stops the previous project's servers first
         .then(() => checkImport(path));
       setLastProject(path);
+      void gitSession.open(path, loadGlobalSettings().gitPath);
       await loadTitles();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -124,6 +132,8 @@
       drafts = {};
       titles = {};
       session.close().catch(() => {});
+      gitSession.close();
+      showGit = false;
       setLastProject(null);
     } finally {
       busy = false;
@@ -392,8 +402,64 @@
     session.requestValidation();
   }
 
+  /**
+   * After a pull of the book's repo: re-read book.toml (as openProject does), titles and the open page from
+   * disk, then validate. book.toml goes first so a stale outline-only entry cannot make select() create a file.
+   */
+  async function reloadAfterPull() {
+    if (!root) return;
+    const r = root;
+    try {
+      const text = await readBook(r);
+      const nextDrafts = await liveDrafts(r, parseDrafts(text));
+      if (root !== r) return;
+      bookText = text;
+      parts = parseParts(text);
+      sections = parseSections(text);
+      drafts = nextDrafts;
+      bookTitle = parseTitle(text);
+    } catch (e) {
+      if (root === r) error = `Pulled, but could not re-read book.toml: ${e}`;
+      return;
+    }
+    titles = {}; // loadTitles only fills missing keys
+    await loadTitles();
+    if (root !== r) return;
+    if (selected) {
+      const slug = selected;
+      const sec = selectedSection;
+      const stillListed = allSlugs(parts).includes(slug) && (sec === null || (sections[slug] ?? []).includes(sec));
+      if (stillListed) {
+        const my = ++selectToken;
+        try {
+          const text = sec ? await readSection(r, slug, sec) : await readChapter(r, slug);
+          if (my === selectToken && root === r && selected === slug && selectedSection === sec) {
+            if (text == null) {
+              selected = null;
+              selectedSection = null;
+              content = null;
+              error = `chapters/${slug}/${sec ? `${sec}.md` : "chapter.md"} no longer exists after the pull.`;
+            } else {
+              content = text;
+              pageEpoch++; // the editors read their content only at mount
+            }
+          }
+        } catch (e) {
+          error = `Pulled, but could not re-read the open ${sec ? "section" : "chapter"}: ${e}`;
+        }
+      } else {
+        selectToken++;
+        selected = null;
+        selectedSection = null;
+        content = null;
+      }
+    }
+    session.requestValidationNow();
+  }
+
   function settingsChanged(g: GlobalSettings) {
     global = g;
+    if (root) void gitSession.open(root, g.gitPath);
     void configureWaka();
     void findPython(true); // refresh the cached Python path after an override change
     session.redetect().catch(session.fail);
@@ -423,6 +489,8 @@
   });
 </script>
 
+<svelte:window onfocus={() => { if (root) void gitSession.refresh(); }} />
+
 <div class="app">
   <header class="topbar">
     <strong>{root ? bookTitle : "Textbook Editor"}</strong>
@@ -434,10 +502,17 @@
         class:bad={counts.errors > 0}
         class:warnb={counts.errors === 0 && counts.warnings > 0}
         class:good={session.validated && !counts.errors && !counts.warnings}
-        onclick={() => (showValidation = !showValidation)}
+        onclick={() => { showValidation = !showValidation; if (showValidation) showGit = false; }}
         aria-expanded={showValidation}
         title="Project validation"
       >{session.validating && !session.validated ? "Validating..." : session.validated ? (counts.errors || counts.warnings ? `${counts.errors} errors, ${counts.warnings} warnings` : "No issues") : "Validation"}</button>
+      <button
+        class="vbadge"
+        onclick={() => { showGit = !showGit; if (showGit) { showValidation = false; void gitSession.refresh(); } }}
+        aria-expanded={showGit}
+        disabled={!gitSession.available}
+        title={gitSession.available ? "Git" : "Git was not found; set its path in Settings"}
+      >Git{#if gitSession.badgeCount > 0}<span class="gbadge" aria-label="{gitSession.badgeCount} changed files">{gitSession.badgeCount}</span>{/if}</button>
     {/if}
     <button onclick={choose} disabled={busy}>{root ? "Open another…" : "Open project…"}</button>
     <button onclick={() => { firstRun = false; showSettings = true; }} aria-label="Settings" title="Settings">&#9881;</button>
@@ -452,6 +527,15 @@
       onjump={jump}
       onrerun={() => void session.requestValidationNow()}
       onclose={() => (showValidation = false)}
+    />
+  {/if}
+  {#if showGit && root}
+    <GitPanel
+      git={gitSession}
+      title={(k) => titles[k]}
+      flush={flushEditors}
+      onpulled={() => void reloadAfterPull()}
+      onclose={() => (showGit = false)}
     />
   {/if}
   {#if showOutline && root}
@@ -498,7 +582,7 @@
       </aside>
       <main class="center">
         {#if selected && content !== null}
-          {#key selected}
+          {#key `${selected}\u0000${pageEpoch}`}
             {@const slug = selected}
             {@const r = root!}
             <div class="center-body">
