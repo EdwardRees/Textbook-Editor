@@ -223,25 +223,96 @@ export function isValidSectionName(name: string): boolean {
   return /^[A-Za-z0-9][\w.-]*$/.test(name) && !/\.md$/i.test(name) && !RESERVED_SECTION_NAMES.includes(name.toLowerCase());
 }
 
-/** A free section file name for a new section titled `title` (slugified, de-duplicated against the chapter's files). */
-export function newSectionName(title: string, taken: Iterable<string>): string {
-  const used = new Set([...taken, ...RESERVED_SECTION_NAMES]);
+export const sectionDepth = (name: string): number => name.split("/").length - 1;
+
+export const sectionParent = (name: string): string | null => {
+  const i = name.lastIndexOf("/");
+  return i < 0 ? null : name.slice(0, i);
+};
+
+/** A section name is a slash path; every segment follows the single-segment rule. */
+export function isValidSectionPath(name: string): boolean {
+  return name.split("/").every(isValidSectionName);
+}
+
+/** [start, end) of `list[index]` plus the contiguous run of its descendants right after it. */
+export function sectionSubtree(list: string[], index: number): [number, number] {
+  const prefix = list[index] + "/";
+  let end = index + 1;
+  while (end < list.length && list[end].startsWith(prefix)) end++;
+  return [index, end];
+}
+
+/** Sections whose parent path is not listed before them. */
+export function missingParents(list: string[]): { name: string; parent: string }[] {
+  const out: { name: string; parent: string }[] = [];
+  list.forEach((name, i) => {
+    const parent = sectionParent(name);
+    if (parent !== null && !list.slice(0, i).includes(parent)) out.push({ name, parent });
+  });
+  return out;
+}
+
+/** A free section path for a new section titled `title` under `parent` (slugified, de-duplicated against full paths in `taken`). */
+export function newSectionName(title: string, taken: Iterable<string>, parent: string | null = null): string {
+  const used = new Set(taken);
   let base = slugify(title);
   if (RESERVED_SECTION_NAMES.includes(base)) base += "-page";
-  return uniqueSlug(base, used);
+  const full = (leaf: string) => (parent ? `${parent}/${leaf}` : leaf);
+  let leaf = base;
+  let n = 2;
+  while (used.has(full(leaf)) || RESERVED_SECTION_NAMES.includes(leaf)) leaf = `${base}-${n++}`;
+  return full(leaf);
 }
 
 export function addSection(sections: Sections, slug: string, name: string): Sections {
   return { ...sections, [slug]: [...(sections[slug] ?? []), name] };
 }
 
-/** Moves a section one step (`delta` -1 = up, +1 = down) inside its chapter. */
+/** Adds `name` (a full path) after the last descendant of `parent`; appends when `parent` is null or not found. */
+export function addChildSection(sections: Sections, slug: string, parent: string | null, name: string): Sections {
+  const list = [...(sections[slug] ?? [])];
+  const pi = parent === null ? -1 : list.indexOf(parent);
+  if (pi < 0) list.push(name);
+  else list.splice(sectionSubtree(list, pi)[1], 0, name);
+  return { ...sections, [slug]: list };
+}
+
+/** Start of the sibling subtree adjacent to `list[index]` in direction `delta`, or -1 when there is none. */
+function siblingStart(list: string[], index: number, delta: -1 | 1): number {
+  if (index < 0 || index >= list.length) return -1;
+  const parent = sectionParent(list[index]);
+  const depth = sectionDepth(list[index]);
+  if (delta === 1) {
+    const end = sectionSubtree(list, index)[1];
+    return end < list.length && sectionDepth(list[end]) === depth && sectionParent(list[end]) === parent ? end : -1;
+  }
+  for (let i = index - 1; i >= 0; i--) {
+    const d = sectionDepth(list[i]);
+    if (d === depth && sectionParent(list[i]) === parent) return i;
+    if (d < depth) return -1;
+  }
+  return -1;
+}
+
+export function canMoveSection(list: string[], index: number, delta: -1 | 1): boolean {
+  return siblingStart(list, index, delta) >= 0;
+}
+
+/** Moves a section with its descendants past the neighbouring sibling subtree (`delta` -1 = up, +1 = down). */
 export function moveSection(sections: Sections, slug: string, index: number, delta: -1 | 1): Sections {
   const list = sections[slug];
-  const to = index + delta;
-  if (!list || index < 0 || index >= list.length || to < 0 || to >= list.length) return sections;
-  const next = [...list];
-  [next[index], next[to]] = [next[to], next[index]];
+  if (!list || !canMoveSection(list, index, delta)) return sections;
+  const sib = siblingStart(list, index, delta);
+  const [s, e] = sectionSubtree(list, index);
+  const [ss, se] = sectionSubtree(list, sib);
+  const [first, second] = delta === 1 ? [[s, e], [ss, se]] : [[ss, se], [s, e]];
+  const next = [
+    ...list.slice(0, first[0]),
+    ...list.slice(second[0], second[1]),
+    ...list.slice(first[0], first[1]),
+    ...list.slice(second[1]),
+  ];
   return { ...sections, [slug]: next };
 }
 
@@ -263,7 +334,7 @@ export function renderSummary(
     if (part.title) out.push(`# ${part.title}`, "");
     for (const slug of part.chapters) {
       out.push(item("", slug, `${slug}/README.md`));
-      for (const name of sections[slug] ?? []) out.push(item("  ", sectionKey(slug, name), `${slug}/${name}.md`));
+      for (const name of sections[slug] ?? []) out.push(item("  ".repeat(1 + sectionDepth(name)), sectionKey(slug, name), `${slug}/${name}.md`));
     }
     out.push("");
   }
@@ -274,10 +345,15 @@ export function renderSummary(
 const without = <T>(o: Record<string, T>, ...keys: string[]): Record<string, T> =>
   Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
 
-/** Takes a section out of its chapter's list and out of the drafts. Files are not touched here. */
+/** Takes a section and its descendants out of its chapter's list and out of the drafts. Files are not touched here. */
 export function removeSection(sections: Sections, drafts: Drafts, slug: string, name: string): { sections: Sections; drafts: Drafts } {
-  const rest = (sections[slug] ?? []).filter((n) => n !== name);
-  return { sections: rest.length ? { ...sections, [slug]: rest } : without(sections, slug), drafts: without(drafts, sectionKey(slug, name)) };
+  const gone = (n: string) => n === name || n.startsWith(name + "/");
+  const all = sections[slug] ?? [];
+  const rest = all.filter((n) => !gone(n));
+  return {
+    sections: rest.length ? { ...sections, [slug]: rest } : without(sections, slug),
+    drafts: without(drafts, ...all.filter(gone).map((n) => sectionKey(slug, n)), sectionKey(slug, name)),
+  };
 }
 
 /** Takes a chapter (and its section list and draft entries) out of the book. Files are not touched here. */
