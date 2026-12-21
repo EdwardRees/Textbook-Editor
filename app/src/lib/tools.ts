@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { pythonCandidates } from "./exerciseModel.ts";
 import { cleanVersion, TOOL_NAMES, type ToolName, type ToolPaths, type ToolStatus } from "./settings.ts";
+import { gitCandidates } from "./gitModel.ts";
 import { toolCandidates } from "./viewer.ts";
 import { wakatimeCandidates } from "./wakatime.ts";
 
@@ -64,4 +65,18 @@ export async function detectWakaTime(override?: string): Promise<WakaTimeStatus>
 
 export function sendHeartbeat(cli: string, heartbeat: unknown): Promise<unknown> {
   return invoke("wakatime_heartbeat", { cli, heartbeat });
+}
+
+/** git is optional (the Git panel only appears when it is found), so it is detected on its own and never counts as a "missing tool". */
+export async function detectGit(override?: string): Promise<{ path: string | null; version: string | null }> {
+  const h = await home();
+  let path: string | null = null;
+  try {
+    path = await invoke<string | null>("find_executable", { name: "git", candidates: gitCandidates(h, override) });
+  } catch { path = null; }
+  let version: string | null = null;
+  if (path) {
+    try { version = cleanVersion(await invoke<string | null>("tool_version", { path })); } catch { version = null; }
+  }
+  return { path, version };
 }

@@ -89,11 +89,13 @@ export interface GlobalSettings {
   wakatimeHideNames: boolean;
   /** optional wakatime-cli path override */
   wakatimePath: string;
+  /** optional git executable path override */
+  gitPath: string;
   /** colour theme id (see themes.ts); "system" follows the OS light/dark setting */
   theme: string;
 }
 export const DEFAULT_GLOBAL: GlobalSettings = {
-  previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: DEFAULT_THEME,
+  previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "", gitPath: "", theme: DEFAULT_THEME,
 };
 
 export function clampTimeout(n: unknown, fallback = DEFAULT_GLOBAL.timeoutSecs): number {
@@ -110,6 +112,7 @@ export function parseGlobalSettings(raw: Record<string, unknown> | null): Global
     wakatime: typeof raw.wakatime === "boolean" ? raw.wakatime : d.wakatime,
     wakatimeHideNames: typeof raw.wakatimeHideNames === "boolean" ? raw.wakatimeHideNames : d.wakatimeHideNames,
     wakatimePath: typeof raw.wakatimePath === "string" ? raw.wakatimePath.trim() : d.wakatimePath,
+    gitPath: typeof raw.gitPath === "string" ? raw.gitPath.trim() : d.gitPath,
     theme: isThemeId(raw.theme) ? raw.theme : d.theme,
   };
 }

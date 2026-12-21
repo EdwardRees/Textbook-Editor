@@ -3,7 +3,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { setTheme } from "./lib/themeState.svelte.ts";
   import { THEMES } from "./lib/themes.ts";
-  import { bundledCompiler, detectAll, detectWakaTime, type WakaTimeStatus } from "./lib/tools.ts";
+  import { bundledCompiler, detectAll, detectGit, detectWakaTime, type WakaTimeStatus } from "./lib/tools.ts";
   import {
     clampTimeout, loadGlobalSettings, loadToolPaths, missingTools, saveGlobalSettings, saveToolPaths, TOOL_NAMES,
     type GlobalSettings, type ToolName, type ToolPaths, type ToolStatus,
@@ -37,6 +37,7 @@
   let markersText = $state((leakMarkers ?? []).join("\n"));
   let timeoutText = $state(String(g.timeoutSecs));
   let waka: WakaTimeStatus | null = $state(null);
+  let gitStatus: { path: string | null; version: string | null } | null = $state(null);
   const lightThemes = THEMES.filter((t) => !t.dark);
   const darkThemes = THEMES.filter((t) => t.dark);
   // Live preview while the dialog is open; closing without Save puts the saved theme back.
@@ -46,6 +47,20 @@
   async function detectWaka() {
     waka = null;
     try { waka = await detectWakaTime(g.wakatimePath); } catch { waka = { path: null, version: null, configured: false }; }
+  }
+
+  async function detectGitTool() {
+    gitStatus = null;
+    try { gitStatus = await detectGit(g.gitPath); } catch { gitStatus = { path: null, version: null }; }
+  }
+
+  async function browseGit() {
+    try {
+      const r = await open({ directory: false, multiple: false, title: "Choose the git executable" });
+      if (typeof r === "string") { g.gitPath = r; await detectGitTool(); }
+    } catch (e) {
+      message = `Could not open the file dialog: ${e}`;
+    }
   }
 
   async function browseWaka() {
@@ -90,6 +105,7 @@
     onchanged($state.snapshot(g));
     await detect();
     await detectWaka();
+    await detectGitTool();
     message = "Saved.";
   }
 
@@ -105,6 +121,7 @@
   onMount(() => {
     void detect();
     void detectWaka();
+    void detectGitTool();
     void bundledCompiler().then((c) => (compiler = c));
     // Opening the dialog counts as the first-run welcome: store defaults so it does not auto-open again.
     saveGlobalSettings(g);
@@ -191,6 +208,26 @@
         </div>
       </div>
       <label class="row"><input type="checkbox" bind:checked={g.wakatimeHideNames} /> Hide file names (WakaTime shows only the project and language)</label>
+
+      <h3>Git</h3>
+      <p class="muted small-note">
+        Optional. When <code>git</code> is found and the book folder is a repository, the Git panel can show changes, commit and push.
+        On macOS, if git is missing, running it may prompt you to install the Command Line Tools.
+      </p>
+      <div class="tool">
+        <div class="trow">
+          <span class="dot" class:okc={gitStatus?.path} class:badc={gitStatus && !gitStatus.path} aria-hidden="true"></span>
+          <strong>git</strong>
+          <span class="muted">{!gitStatus ? "detecting..." : gitStatus.path ? `found${gitStatus.version ? " - " + gitStatus.version : ""}` : "not found"}</span>
+        </div>
+        <div class="muted small-note">
+          {gitStatus?.path ?? "Install git (on macOS, run xcode-select --install for the Command Line Tools, or use Homebrew), or set the path below."}
+        </div>
+        <div class="trow">
+          <input placeholder="Override path (optional)" bind:value={g.gitPath} aria-label="git path override" />
+          <button class="small" onclick={browseGit}>Browse...</button>
+        </div>
+      </div>
 
       <h3>Leak-check markers</h3>
       {#if leakMarkers === null}

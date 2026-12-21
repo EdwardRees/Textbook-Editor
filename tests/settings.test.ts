@@ -41,18 +41,18 @@ test("tool paths round trip through storage; corrupt storage falls back", () => 
 });
 
 test("global settings: defaults, clamping, unknown keys, newer version", () => {
-  assert.deepEqual(parseGlobalSettings(null), { previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: "system" });
-  assert.deepEqual(parseGlobalSettings({ previewOnSave: false, keepWarm: "x", timeoutSecs: 9999, zzz: 1 }), { previewOnSave: false, keepWarm: false, timeoutSecs: 600, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: "system" });
+  assert.deepEqual(parseGlobalSettings(null), { previewOnSave: true, keepWarm: false, timeoutSecs: 10, wakatime: false, wakatimeHideNames: false, wakatimePath: "", gitPath: "", theme: "system" });
+  assert.deepEqual(parseGlobalSettings({ previewOnSave: false, keepWarm: "x", timeoutSecs: 9999, zzz: 1 }), { previewOnSave: false, keepWarm: false, timeoutSecs: 600, wakatime: false, wakatimeHideNames: false, wakatimePath: "", gitPath: "", theme: "system" });
   assert.deepEqual(parseGlobalSettings({ timeoutSecs: -3 }).timeoutSecs, 10);
   assert.equal(parseGlobalSettings({ version: 99, previewOnSave: false }).previewOnSave, true);
   assert.equal(clampTimeout("5"), 10);
   const kv = fakeKV();
-  const full = { previewOnSave: false, keepWarm: true, timeoutSecs: 20, wakatime: true, wakatimeHideNames: true, wakatimePath: "/x", theme: "darcula" };
+  const full = { previewOnSave: false, keepWarm: true, timeoutSecs: 20, wakatime: true, wakatimeHideNames: true, wakatimePath: "/x", gitPath: "/x/git", theme: "darcula" };
   saveGlobalSettings(full, kv);
   assert.deepEqual(loadGlobalSettings(kv), full);
   // settings stored before the WakaTime options existed still load, with those options off
   kv.data[GLOBAL_KEY] = JSON.stringify({ version: 1, previewOnSave: false, keepWarm: true, timeoutSecs: 20 });
-  assert.deepEqual(loadGlobalSettings(kv), { ...full, wakatime: false, wakatimeHideNames: false, wakatimePath: "", theme: "system" });
+  assert.deepEqual(loadGlobalSettings(kv), { ...full, wakatime: false, wakatimeHideNames: false, wakatimePath: "", gitPath: "", theme: "system" });
   saveGlobalSettings(full, kv);
   assert.equal(JSON.parse(kv.data[GLOBAL_KEY]).version, SETTINGS_VERSION);
   kv.data[GLOBAL_KEY] = "garbage";
@@ -172,4 +172,10 @@ test("jumpTarget: chapter, section, exercise, unknown", () => {
   assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/01" }, slugs), { slug: "01" });
   assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/ch02/exercises/ex1" }, slugs), { slug: "ch02", exercise: "ex1" });
   assert.equal(jumpTarget({ level: "error", message: "", file: "chapters/zzz/a.md" }, slugs), null);
+});
+
+test("global settings: gitPath is trimmed and defaults to empty", () => {
+  assert.equal(parseGlobalSettings({ gitPath: "  /usr/bin/git " }).gitPath, "/usr/bin/git");
+  assert.equal(parseGlobalSettings({ gitPath: 5 }).gitPath, "");
+  assert.equal(parseGlobalSettings(null).gitPath, "");
 });
