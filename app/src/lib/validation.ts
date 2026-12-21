@@ -50,7 +50,8 @@ export interface JumpTarget {
 
 /**
  * Where an issue lives: `chapters/<slug>/chapter.md` -> chapter, `chapters/<slug>/<name>.md` -> section,
- * `chapters/<slug>/exercises/<ex>` -> exercise.
+ * `chapters/<slug>/exercises/<ex>` -> exercise (unambiguous: no section may be nested under a top-level `exercises`
+ * section, see isValidSectionPath, so `chapters/<slug>/exercises.md` is the only section file with that name).
  * `knownSlugs` (the chapters in the tree) limits targets to ones the UI can open (orphans cannot be opened).
  */
 export function jumpTarget(issue: Issue, knownSlugs: string[]): JumpTarget | null {

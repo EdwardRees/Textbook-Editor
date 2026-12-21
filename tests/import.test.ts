@@ -220,6 +220,31 @@ test("import keeps SUMMARY nesting as slash-path sections", () => {
   assert.deepEqual(validate(root).filter((i) => i.level === "error"), []);
 });
 
+test("import: a top-level exercises page with children is renamed so it cannot clash with the exercises folder", () => {
+  const root = nestedBook(`# Summary
+
+- [Chapter 1](01/README.md)
+  - [Exercises](01/exercises/README.md)
+    - [Exercise 1](01/exercises/01/README.md)
+      - [Hint](01/exercises/01/hint.md)
+`, {
+    "01/README.md": "# Chapter 1\n\nSee [the exercises](./exercises/README.md).\n",
+    "01/exercises/README.md": "# Exercises\n\n[One](./01/README.md)\n",
+    "01/exercises/01/README.md": "# Exercise 1\n\n[Hint](./hint.md)\n",
+    "01/exercises/01/hint.md": "# Hint\n",
+  });
+  const plan = planImport(root);
+  assert.deepEqual(plan.sections, { "01": ["exercises-page", "exercises-page/01", "exercises-page/01/hint"] });
+  applyImport(root);
+  assert.ok(fs.existsSync(path.join(root, "chapters/01/exercises-page/01/hint.md")));
+  assert.ok(!fs.existsSync(path.join(root, "chapters/01/exercises")));
+  assert.match(fs.readFileSync(path.join(root, "chapters/01/chapter.md"), "utf8"), /\(\.\/exercises-page\.md\)/);
+  assert.deepEqual(validate(root).filter((i) => i.level === "error"), []);
+  // a flat exercises page (no children) keeps its name
+  const flat = nestedBook("# Summary\n\n- [Chapter 1](01/README.md)\n  - [Exercises](01/exercises.md)\n", { "01/README.md": "# One\n", "01/exercises.md": "# Ex\n" });
+  assert.deepEqual(planImport(flat).sections, { "01": ["exercises"] });
+});
+
 test("import rewrites links of nested pages that moved; skipped parents hand children to the next ancestor", () => {
   const root = nestedBook(`# Summary
 

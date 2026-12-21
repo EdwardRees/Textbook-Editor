@@ -5,7 +5,7 @@ import { isValidSectionName, loadChapter, loadConfig, loadSection, stripTextbook
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
 import { fixReadmeLinks } from "./links.ts";
-import { missingParents, renderSummary, sectionKey, separatedChildren } from "../../app/src/lib/bookModel.ts";
+import { missingParents, nestedUnderExercises, renderSummary, sectionKey, separatedChildren } from "../../app/src/lib/bookModel.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
 
 export interface BuildOptions {
@@ -183,6 +183,10 @@ export function validate(root: string): Issue[] {
     const seenSections = new Set<string>();
     for (const name of sections) {
       const rel = `chapters/${slug}/${name}.md`;
+      if (nestedUnderExercises(name)) {
+        issues.push({ level: "error", file: `chapters/${slug}`, message: `section "${name}" of chapter "${slug}" is not allowed: nothing can be nested under a top-level "exercises" section, because chapters/${slug}/exercises/ is the chapter's exercises folder (rename the parent section)` });
+        continue;
+      }
       if (!isValidSectionName(name)) {
         issues.push({ level: "error", file: `chapters/${slug}`, message: `section name "${name}" of chapter "${slug}" is not allowed (use plain file names, nested with "/", not chapter/readme/index/summary)` });
         continue;

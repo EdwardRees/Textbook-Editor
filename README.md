@@ -223,8 +223,9 @@ chapters/01/casting/implicit/edge.md   # section "casting/implicit/edge"
 "01" = ["casting", "casting/implicit", "casting/implicit/edge", "data_types"]
 ```
 
-A parent is directly followed by its descendants (and has its own page); a child listed apart from its parent is an error. The build nests the pages the same way in the output
-and in `SUMMARY.md`. In the app, the chapter tree indents sections by depth and each section has a **+** for adding a child;
+A parent is directly followed by its descendants (and has its own page); a child listed apart from its parent is an
+error. A top-level section named `exercises` cannot have children, because `chapters/<slug>/exercises/` is the chapter's
+exercises folder. The build nests the pages the same way in the output and in `SUMMARY.md`. In the app, the chapter tree indents sections by depth and each section has a **+** for adding a child;
 removing a section removes its descendants too, and a section moves with its descendants among its siblings.
 Importing an mdBook keeps the SUMMARY depth.
 
@@ -281,7 +282,8 @@ up yet, and the app offers **Import chapters**. The same thing from the terminal
   chapter file keep their file name (`01/casting.md` -> `casting`, so `./casting.md` links keep working); other pages
   directly under the chapter are named after their path (`01/exercises/01/README.md` -> `exercises-01`). Pages nested under
   another page keep the SUMMARY depth as slash paths, each segment being the page's file name (or its folder's name for a
-  `README.md`), e.g. `casting/implicit`.
+  `README.md`), e.g. `casting/implicit`. A top-level page that would be named `exercises` and has pages nested under it
+  is named `exercises-page` instead, so it does not clash with the chapter's exercises folder.
 - `# Part` headings become parts, and prefix/suffix chapters become untitled parts. A chapter file with no `# Heading` gets its
   SUMMARY title as one. A draft chapter (`[Title]()`) that has real pages below it becomes a title-only chapter.
 - Relative links in pages that moved are rewritten to the new location (links inside code fences, to web URLs, or to pages

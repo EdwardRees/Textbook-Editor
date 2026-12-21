@@ -260,7 +260,12 @@
                       {/if}
                       <button class="section" class:draft={sectionKey(slug, name) in drafts} onclick={() => onselect(slug, name)} title={sectionKey(slug, name) in drafts ? "Outline only: click to start writing" : `${name}.md`}>{sectionLabel(slug, name)}</button>
                       <span class="mv">
-                        <button class="small" aria-label="Add child section to {sectionLabel(slug, name)}" title="Add child section" onclick={() => (isAdding(slug, name) ? (addingSection = null) : openAdd(slug, name))}>+</button>
+                        {#if depth === 0 && name.toLowerCase() === "exercises"}
+                          <!-- chapters/<slug>/exercises/ is the exercises folder, so nothing can be nested under this page -->
+                          <button class="small" disabled title="Nothing can be nested under a section named exercises (that folder holds the chapter's exercises)" aria-label="Add child section to {sectionLabel(slug, name)} (not available)">+</button>
+                        {:else}
+                          <button class="small" aria-label="Add child section to {sectionLabel(slug, name)}" title="Add child section" onclick={() => (isAdding(slug, name) ? (addingSection = null) : openAdd(slug, name))}>+</button>
+                        {/if}
                         <button class="small" aria-label="Move section up" disabled={!canMoveSection(list, si, -1)} onclick={() => onmovesection(slug, si, -1)}>&#9650;</button>
                         <button class="small" aria-label="Move section down" disabled={!canMoveSection(list, si, 1)} onclick={() => onmovesection(slug, si, 1)}>&#9660;</button>
                         <button class="small rm" aria-label="Remove {sectionLabel(slug, name)}" title="Remove" onclick={() => (removing = isRemoving(slug, name) ? null : { slug, name })}>&#10005;</button>

@@ -230,9 +230,17 @@ export const sectionParent = (name: string): string | null => {
   return i < 0 ? null : name.slice(0, i);
 };
 
-/** A section name is a slash path; every segment follows the single-segment rule. */
+/**
+ * True for a path nested under a top-level section named `exercises` (any case): its files would land in
+ * chapters/<slug>/exercises/, the chapter's exercises folder. A flat top-level `exercises` page is fine.
+ */
+export function nestedUnderExercises(name: string): boolean {
+  return /^exercises\//i.test(name);
+}
+
+/** A section name is a slash path; every segment follows the single-segment rule, and nothing nests under `exercises`. */
 export function isValidSectionPath(name: string): boolean {
-  return name.split("/").every(isValidSectionName);
+  return name.split("/").every(isValidSectionName) && !nestedUnderExercises(name);
 }
 
 /** [start, end) of `list[index]` plus the contiguous run of its descendants right after it. */

@@ -214,6 +214,9 @@ test("sectionDepth / sectionParent / isValidSectionPath", () => {
   assert.equal(sectionParent("a"), null);
   assert.equal(isValidSectionPath("a/b"), true);
   for (const bad of ["a//b", "a/readme", "/a", "a/b.md"]) assert.equal(isValidSectionPath(bad), false, bad);
+  // chapters/<slug>/exercises/ holds the chapter's exercises: a top-level "exercises" page is fine, nothing may nest under it
+  for (const ok of ["exercises", "Exercises", "a/exercises", "a/exercises/x"]) assert.equal(isValidSectionPath(ok), true, ok);
+  for (const bad of ["exercises/x", "Exercises/x", "EXERCISES/x/y"]) assert.equal(isValidSectionPath(bad), false, bad);
 });
 
 test("moveSection moves whole subtrees among siblings", () => {

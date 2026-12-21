@@ -145,6 +145,7 @@ test("validation: jump targets", () => {
   const slugs = ["ch01-intro", "ch02-loops"];
   assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/ch02-loops/chapter.md" }, slugs), { slug: "ch02-loops" });
   assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/ch02-loops/exercises/ex3" }, slugs), { slug: "ch02-loops", exercise: "ex3" });
+  assert.deepEqual(jumpTarget({ level: "error", message: "", file: "chapters/ch02-loops/exercises.md" }, slugs), { slug: "ch02-loops", section: "exercises" });
   assert.equal(jumpTarget({ level: "warning", message: "", file: "chapters/orphan" }, slugs), null);
   assert.equal(jumpTarget({ level: "error", message: "" }, slugs), null);
   assert.equal(jumpTarget({ level: "error", message: "", file: "book.toml" }, slugs), null);

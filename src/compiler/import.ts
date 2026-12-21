@@ -216,11 +216,19 @@ export function planImport(root: string, opts: ImportOptions = {}): ImportPlan {
     };
     // SUMMARY nesting becomes slash paths: each entry hangs under its nearest surviving ancestor
     const stack: { depth: number; name: string }[] = [];
-    for (const { c, abs } of kids) {
+    const survives = (k: { c: SummaryEntry; abs: string | null }) => !(k.c.href && !k.abs);
+    /** Whether kid `i` keeps at least one surviving entry nested below it. */
+    const hasChildren = (i: number) => {
+      for (let j = i + 1; j < kids.length && kids[j].c.depth > kids[i].c.depth; j++) if (survives(kids[j])) return true;
+      return false;
+    };
+    for (const [i, { c, abs }] of kids.entries()) {
       while (stack.length && stack[stack.length - 1].depth >= c.depth) stack.pop();
       if (c.href && !abs) continue; // a skipped link (already reported) is not an ancestor
       const parent = stack.length ? stack[stack.length - 1].name : null;
-      const base = !abs ? slugify(c.title) : parent ? leafNameFor(abs) : sectionNameFor(srcDir, chapterDir, abs);
+      let base = !abs ? slugify(c.title) : parent ? leafNameFor(abs) : sectionNameFor(srcDir, chapterDir, abs);
+      // chapters/<slug>/exercises/ is the chapter's exercises folder: a top-level "exercises" page can't have children there
+      if (!parent && base.toLowerCase() === "exercises" && hasChildren(i)) base = "exercises-page";
       const name = free(parent, base);
       stack.push({ depth: c.depth, name });
       (sections[slug] ??= []).push(name);

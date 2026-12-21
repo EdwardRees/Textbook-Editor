@@ -230,6 +230,15 @@ test("nested sections: a child must directly follow its parent", () => {
   assert.deepEqual(validate(withSections(["a", "a/x", "b", "b/y"], files)).filter((i) => i.level === "error"), []);
 });
 
+test("nested sections: nothing may nest under a top-level exercises section", () => {
+  const files = { "exercises.md": "# Exercises\n", "exercises/x.md": "# X\n" };
+  const errs = validate(withSections(["exercises", "exercises/x"], files)).filter((i) => i.level === "error");
+  assert.equal(errs.length, 1, JSON.stringify(errs));
+  assert.match(errs[0].message, /"exercises\/x".*exercises/);
+  assert.match(errs[0].message, /exercises folder/);
+  assert.deepEqual(validate(withSections(["exercises"], { "exercises.md": "# Exercises\n" })), []);
+});
+
 test("nested sections: reserved segments are not allowed", () => {
   const issues = validate(withSections(["a", "a/readme"], { "a.md": "# A\n" }));
   assert.ok(issues.some((i) => i.level === "error" && /not allowed/.test(i.message)));
