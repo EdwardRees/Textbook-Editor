@@ -106,11 +106,12 @@ export async function createSection(root: string, slug: string, title: string, t
 }
 
 export async function sectionTitle(root: string, slug: string, name: string): Promise<string> {
+  const leaf = name.slice(name.lastIndexOf("/") + 1);
   try {
     const t = await readSection(root, slug, name);
-    return t == null ? name : extractTitle(t, name);
+    return t == null ? leaf : extractTitle(t, leaf);
   } catch {
-    return name;
+    return leaf;
   }
 }
 
