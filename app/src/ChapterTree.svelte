@@ -160,11 +160,12 @@
 
 {#snippet rmmenu(key: string, canDelete: boolean, nested = 0)}
     <div class="rmmenu" role="group" aria-label="Remove {key}">
-      {#if nested > 0}<span class="rmnote">Removes {nested} nested section{nested === 1 ? "" : "s"} too</span>{/if}
       {#if key in drafts}
+        {#if nested > 0}<span class="rmnote">Removes {nested} nested section{nested === 1 ? "" : "s"} too</span>{/if}
         <button class="small" onclick={() => remove("entry")}>Remove from outline</button>
       {:else}
-        <button class="small" onclick={() => remove("undo")} title="Delete the page if it is still just its heading, and keep the outline entry">Back to outline</button>
+        <button class="small" onclick={() => remove("undo")} title="Delete the page if it is still just its heading, and keep the outline entry (nested sections stay)">Back to outline</button>
+        {#if nested > 0}<span class="rmnote">Remove from book and Delete file also remove {nested} nested section{nested === 1 ? "" : "s"}</span>{/if}
         <button class="small" onclick={() => remove("entry")} title="Take it out of the book; the file stays on disk">Remove from book</button>
         {#if canDelete}<button class="small danger" onclick={() => remove("delete")} title="Deletes the file for good">Delete file</button>{/if}
       {/if}

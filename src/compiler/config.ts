@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse } from "smol-toml";
-import { isValidSectionPath } from "../../app/src/lib/bookModel.ts";
+import { isValidSectionPath, sectionLeaf } from "../../app/src/lib/bookModel.ts";
 import type { BookConfig, Chapter } from "./types.ts";
 
 /**
@@ -59,20 +59,19 @@ export function loadConfig(root: string): BookConfig {
   };
 }
 
-/** Section file names: plain file stems (no folders), never the names the build uses for the chapter itself. */
+/** Section file names: plain file stems, never the names the build uses for the chapter itself. */
 export const RESERVED_SECTION_NAMES = ["chapter", "readme", "index", "summary"];
-export function isValidSectionName(name: string): boolean {
-  return isValidSectionPath(name);
-}
+/** Section paths (`a/b/c`): the same rule as the app (app/src/lib/bookModel.ts). */
+export { isValidSectionPath };
 
 /** A section of a chapter: chapters/<slug>/<name>.md (`name` may be a slash path). `slug` of the result is the section name. */
 export function loadSection(root: string, slug: string, name: string): Chapter | null {
   const dir = path.join(root, "chapters", slug);
   const file = path.join(dir, ...name.split("/").slice(0, -1), `${name.split("/").pop()}.md`);
-  if (!isValidSectionName(name) || !fs.existsSync(file)) return null;
+  if (!isValidSectionPath(name) || !fs.existsSync(file)) return null;
   const source = fs.readFileSync(file, "utf8");
   const m = source.match(/^#\s+(.+)$/m);
-  return { slug: name, dir, source, title: m ? m[1].trim() : name };
+  return { slug: name, dir, source, title: m ? m[1].trim() : sectionLeaf(name) };
 }
 
 /**

@@ -239,6 +239,14 @@ test("nested sections: nothing may nest under a top-level exercises section", ()
   assert.deepEqual(validate(withSections(["exercises"], { "exercises.md": "# Exercises\n" })), []);
 });
 
+test("nested sections: a page without a heading is titled by its leaf name", () => {
+  const root = withSections(["a", "a/x"], { "a.md": "# A\n", "a/x.md": "no heading\n" });
+  const res = build({ root, editions: ["student"], mdbook: false });
+  assert.deepEqual(res.issues.filter((i) => i.level === "error"), []);
+  const sum = fs.readFileSync(path.join(root, "build/student/src/SUMMARY.md"), "utf8");
+  assert.match(sum, /^ {4}- \[x\]\(ch01-intro\/a\/x\.md\)$/m);
+});
+
 test("nested sections: reserved segments are not allowed", () => {
   const issues = validate(withSections(["a", "a/readme"], { "a.md": "# A\n" }));
   assert.ok(issues.some((i) => i.level === "error" && /not allowed/.test(i.message)));

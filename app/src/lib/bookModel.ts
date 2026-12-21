@@ -225,6 +225,9 @@ export function isValidSectionName(name: string): boolean {
 
 export const sectionDepth = (name: string): number => name.split("/").length - 1;
 
+/** Last segment of a section path: "a/b/c" -> "c". */
+export const sectionLeaf = (name: string): string => name.slice(name.lastIndexOf("/") + 1);
+
 export const sectionParent = (name: string): string | null => {
   const i = name.lastIndexOf("/");
   return i < 0 ? null : name.slice(0, i);

@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { isValidSectionName, loadChapter, loadConfig, loadSection, stripTextbook } from "./config.ts";
+import { isValidSectionPath, loadChapter, loadConfig, loadSection, stripTextbook } from "./config.ts";
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
 import { fixReadmeLinks } from "./links.ts";
-import { missingParents, nestedUnderExercises, renderSummary, sectionKey, separatedChildren } from "../../app/src/lib/bookModel.ts";
+import { missingParents, nestedUnderExercises, renderSummary, sectionKey, sectionLeaf, separatedChildren } from "../../app/src/lib/bookModel.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
 
 export interface BuildOptions {
@@ -187,7 +187,7 @@ export function validate(root: string): Issue[] {
         issues.push({ level: "error", file: `chapters/${slug}`, message: `section "${name}" of chapter "${slug}" is not allowed: nothing can be nested under a top-level "exercises" section, because chapters/${slug}/exercises/ is the chapter's exercises folder (rename the parent section)` });
         continue;
       }
-      if (!isValidSectionName(name)) {
+      if (!isValidSectionPath(name)) {
         issues.push({ level: "error", file: `chapters/${slug}`, message: `section name "${name}" of chapter "${slug}" is not allowed (use plain file names, nested with "/", not chapter/readme/index/summary)` });
         continue;
       }
@@ -204,7 +204,7 @@ export function validate(root: string): Issue[] {
       }
       checkPage(rel, sec.source, outRelPath(slug, name));
     }
-    const validSections = sections.filter(isValidSectionName);
+    const validSections = sections.filter(isValidSectionPath);
     for (const { name, parent } of missingParents(validSections)) {
       issues.push({ level: "error", file: `chapters/${slug}/${name}.md`, message: `section "${name}" of chapter "${slug}" needs its parent "${parent}" listed before it` });
     }
@@ -313,7 +313,7 @@ export function build(opts: BuildOptions): BuildResult {
           const sec = loadSection(root, slug, name);
           if (!sec) {
             draftKeys.add(key); // validate guarantees a draft entry exists for a missing file
-            titleOf.set(key, cfg.drafts[key] ?? name);
+            titleOf.set(key, cfg.drafts[key] ?? sectionLeaf(name));
             continue;
           }
           const target = path.join(dir, `${name}.md`);
