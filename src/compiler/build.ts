@@ -5,7 +5,7 @@ import { isValidSectionName, loadChapter, loadConfig, loadSection, stripTextbook
 import { processChapter } from "./edition.ts";
 import { loadExercise } from "./exercises.ts";
 import { fixReadmeLinks } from "./links.ts";
-import { renderSummary, sectionKey } from "../../app/src/lib/bookModel.ts";
+import { missingParents, renderSummary, sectionKey } from "../../app/src/lib/bookModel.ts";
 import { EDITIONS, type Edition, type Issue } from "./types.ts";
 
 export interface BuildOptions {
@@ -172,7 +172,7 @@ export function validate(root: string): Issue[] {
     for (const name of sections) {
       const rel = `chapters/${slug}/${name}.md`;
       if (!isValidSectionName(name)) {
-        issues.push({ level: "error", file: `chapters/${slug}`, message: `section name "${name}" of chapter "${slug}" is not allowed (use a plain file name without folders, not chapter/readme/index/summary)` });
+        issues.push({ level: "error", file: `chapters/${slug}`, message: `section name "${name}" of chapter "${slug}" is not allowed (use plain file names, nested with "/", not chapter/readme/index/summary)` });
         continue;
       }
       if (seenSections.has(name)) {
@@ -188,15 +188,26 @@ export function validate(root: string): Issue[] {
       }
       checkPage(rel, sec.source, outRelPath(slug, name));
     }
-    try {
-      for (const f of fs.readdirSync(path.join(chaptersDir, slug), { withFileTypes: true })) {
-        if (!f.isFile() || !/\.md$/i.test(f.name) || f.name === "chapter.md") continue;
-        const name = f.name.replace(/\.md$/i, "");
-        if (!seenSections.has(name)) {
-          issues.push({ level: "warning", file: `chapters/${slug}/${f.name}`, message: `${f.name} in chapter "${slug}" is not listed under [textbook.sections] in book.toml, so it is not built` });
+    for (const { name, parent } of missingParents(sections.filter(isValidSectionName))) {
+      issues.push({ level: "error", file: `chapters/${slug}/${name}.md`, message: `section "${name}" of chapter "${slug}" needs its parent "${parent}" listed before it` });
+    }
+    const walk = (rel: string) => {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(path.join(chaptersDir, slug, rel), { withFileTypes: true });
+      } catch { return; /* unreadable chapter folder: reported elsewhere */ }
+      for (const f of entries) {
+        const relName = rel ? `${rel}/${f.name}` : f.name;
+        if (f.isDirectory()) {
+          if (!f.name.startsWith(".") && !(rel === "" && f.name === "exercises")) walk(relName);
+        } else if (f.isFile() && /\.md$/i.test(f.name) && relName !== "chapter.md") {
+          if (!seenSections.has(relName.replace(/\.md$/i, ""))) {
+            issues.push({ level: "warning", file: `chapters/${slug}/${relName}`, message: `${relName} in chapter "${slug}" is not listed under [textbook.sections] in book.toml, so it is not built` });
+          }
         }
       }
-    } catch { /* unreadable chapter folder: reported elsewhere */ }
+    };
+    walk("");
     const exDir = path.join(chaptersDir, slug, "exercises");
     if (fs.existsSync(exDir)) {
       for (const d of fs.readdirSync(exDir, { withFileTypes: true }).filter((d) => d.isDirectory())) {

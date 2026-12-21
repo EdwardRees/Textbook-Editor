@@ -195,3 +195,40 @@ test("drafts: outline-only chapters and sections validate, build as [Title](), a
   assert.match(sum2, /\[Boolean Algebra\]\(boolean-algebra\/README\.md\)/);
   assert.match(sum2, /\[Loops\]\(ch01-intro\/loops\.md\)/);
 });
+
+const withSections = (list: string[], files: Record<string, string> = {}) => {
+  const root = tmpProject();
+  fs.rmSync(path.join(root, "chapters/ch01-intro/why-python.md"));
+  const toml = fs.readFileSync(path.join(root, "book.toml"), "utf8");
+  fs.writeFileSync(path.join(root, "book.toml"), toml.replace(/^ch01-intro = .*$/m, `ch01-intro = ${JSON.stringify(list)}`));
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, "chapters/ch01-intro", rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, "chapters/ch01-intro", rel), text);
+  }
+  return root;
+};
+
+test("nested sections: a parent-first list validates cleanly", () => {
+  const root = withSections(["a", "a/x"], { "a.md": "# A\n", "a/x.md": "# X\n" });
+  assert.deepEqual(validate(root), []);
+});
+
+test("nested sections: a child needs its parent listed before it", () => {
+  const files = { "a.md": "# A\n", "a/x.md": "# X\n" };
+  for (const list of [["a/x"], ["a/x", "a"]]) {
+    const errs = validate(withSections(list, files)).filter((i) => i.level === "error");
+    assert.ok(errs.some((i) => /parent "a"/.test(i.message)), JSON.stringify(errs));
+  }
+});
+
+test("nested sections: reserved segments are not allowed", () => {
+  const issues = validate(withSections(["a", "a/readme"], { "a.md": "# A\n" }));
+  assert.ok(issues.some((i) => i.level === "error" && /not allowed/.test(i.message)));
+});
+
+test("nested sections: unlisted nested files warn, exercises/ and dot-folders are skipped", () => {
+  const root = withSections(["a"], { "a.md": "# A\n", "a/zz.md": "# Z\n", "exercises/ignored.md": "x\n", ".hidden/h.md": "x\n" });
+  const warns = validate(root).filter((i) => i.level === "warning");
+  assert.equal(warns.length, 1, JSON.stringify(warns));
+  assert.match(warns[0].message, /a\/zz\.md.* is not listed/);
+});
