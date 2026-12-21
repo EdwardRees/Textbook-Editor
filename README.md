@@ -225,8 +225,8 @@ chapters/01/casting/implicit/edge.md   # section "casting/implicit/edge"
 
 A parent must be listed before its children (and have its own page). The build nests the pages the same way in the output
 and in `SUMMARY.md`. In the app, the chapter tree indents sections by depth and each section has a **+** for adding a child;
-removing a section removes its descendants too, and a section can only be moved among its siblings or under another section
-of the same chapter, never under itself. Importing an mdBook keeps the SUMMARY depth.
+removing a section removes its descendants too, and a section moves with its descendants among its siblings.
+Importing an mdBook keeps the SUMMARY depth.
 
 **Built layout:** every chapter is a folder in the generated mdBook, the same layout as a typical mdBook `src/`:
 
@@ -278,8 +278,10 @@ up yet, and the app offers **Import chapters**. The same thing from the terminal
   folder takes the folder's name (`src/01/README.md` -> `01`, `src/exercise_solutions/README.md` -> `exercise_solutions`);
   other files use their path (`guide/install.md` -> `guide-install`).
 - Entries nested under a chapter become its sections, in SUMMARY order, as `chapters/<slug>/<name>.md`. Pages beside the
-  chapter file keep their file name (`01/casting.md` -> `casting`, so `./casting.md` links keep working); pages nested under another page keep the SUMMARY depth, as
-  slash paths named after the page file (or folder, for a `README.md`), e.g. `casting/implicit`.
+  chapter file keep their file name (`01/casting.md` -> `casting`, so `./casting.md` links keep working); other pages
+  directly under the chapter are named after their path (`01/exercises/01/README.md` -> `exercises-01`). Pages nested under
+  another page keep the SUMMARY depth as slash paths, each segment being the page's file name (or its folder's name for a
+  `README.md`), e.g. `casting/implicit`.
 - `# Part` headings become parts, and prefix/suffix chapters become untitled parts. A chapter file with no `# Heading` gets its
   SUMMARY title as one. A draft chapter (`[Title]()`) that has real pages below it becomes a title-only chapter.
 - Relative links in pages that moved are rewritten to the new location (links inside code fences, to web URLs, or to pages
