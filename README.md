@@ -39,6 +39,7 @@ npm test                  # node:test suites (compiler + all pure editor logic)
 npm run typecheck         # tsc 7 for src/ + tests/ and for app/ .ts files
 npm run check:svelte      # svelte-check for the .svelte files (see below)
 npm run build:app         # compiler bundle + frontend bundle
+npm run version:set -- patch   # set/bump the app version everywhere (or an exact x.y.z); no args = show it
 npm run textbook -- build example   # compiler CLI via tsx
 cd src-tauri && cargo test          # runner, server manager and tool-version tests (incl. a real mdbook serve)
 ```

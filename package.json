@@ -1,6 +1,6 @@
 {
   "name": "textbook-editor",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Offline textbook editor: compiler for student and instructor mdbook editions",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "textbook": "tsx src/cli.ts",
+    "version:set": "node scripts/set-version.mjs",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p app/tsconfig.json",
     "dev": "vite --config app/vite.config.ts",

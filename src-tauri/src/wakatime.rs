@@ -18,7 +18,7 @@ pub struct Heartbeat {
 
 fn plugin_string() -> String {
     let v = env!("CARGO_PKG_VERSION");
-    format!("textbook-editor/{v} textbook-editor-wakatime/{v}")
+    format!("Textbook Editor/{v} textbook-editor-wakatime/{v}")
 }
 
 pub fn build_args(hb: &Heartbeat) -> Vec<String> {
@@ -103,7 +103,7 @@ mod tests {
         assert_eq!(a[pos("--entity") + 1], "/p/chapters/a/chapter.md");
         assert_eq!(a[pos("--project") + 1], "My Book");
         assert_eq!(a[pos("--category") + 1], "writing docs");
-        assert!(a[pos("--plugin") + 1].starts_with("textbook-editor/"));
+        assert!(a[pos("--plugin") + 1].starts_with("Textbook Editor/"));
         assert!(!a.contains(&"--write".to_string()) && !a.contains(&"--hide-file-names".to_string()));
         let mut h = hb();
         h.write = true;
