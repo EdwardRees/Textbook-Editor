@@ -29,9 +29,25 @@ struct BuildLog {
     line: String,
 }
 
+#[cfg(unix)]
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+}
+
+/// Windows has no execute bit; whether a file runs is decided by its extension (see `executable_names`).
+#[cfg(windows)]
+fn is_executable(p: &Path) -> bool {
+    p.is_file()
+}
+
+/// File names to try for a tool called `name` inside one PATH directory.
+fn executable_names(name: &str) -> Vec<String> {
+    if cfg!(windows) && Path::new(name).extension().is_none() {
+        ["exe", "cmd", "bat"].iter().map(|e| format!("{name}.{e}")).collect()
+    } else {
+        vec![name.to_string()]
+    }
 }
 
 /// First existing executable among `candidates` (absolute paths), else a PATH lookup of `name`.
@@ -42,10 +58,10 @@ fn find_executable(name: String, candidates: Vec<String>) -> Option<String> {
             return Some(c.clone());
         }
     }
-    let path = std::env::var("PATH").unwrap_or_default();
-    path.split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join(&name))
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|d| !d.as_os_str().is_empty())
+        .flat_map(|d| executable_names(&name).into_iter().map(move |n| d.join(n)))
         .find(|p| is_executable(p))
         .map(|p| p.to_string_lossy().into_owned())
 }
@@ -90,12 +106,10 @@ struct Captured {
 async fn run_compiler_capture(app: tauri::AppHandle, node: String, args: Vec<String>) -> Result<Captured, String> {
     let script = compiler_script(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let out = Command::new(&node)
-            .arg(&script)
-            .args(&args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("could not start {node}: {e}"))?;
+        let mut cmd = Command::new(&node);
+        cmd.arg(&script).args(&args).stdin(Stdio::null());
+        runner::hide_window(&mut cmd);
+        let out = cmd.output().map_err(|e| format!("could not start {node}: {e}"))?;
         Ok(Captured {
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -108,13 +122,10 @@ async fn run_compiler_capture(app: tauri::AppHandle, node: String, args: Vec<Str
 
 /// First line of `<path> --version` (stdout, else stderr); gives up and kills the process after `secs`.
 pub fn version_of(path: &str, secs: u64) -> Result<String, String> {
-    let mut child = Command::new(path)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not start {path}: {e}"))?;
+    let mut cmd = Command::new(path);
+    cmd.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    runner::hide_window(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {path}: {e}"))?;
     let (mut o, mut e) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let ho = std::thread::spawn(move || {
         let mut s = String::new();
@@ -155,14 +166,10 @@ async fn tool_version(path: String) -> Option<String> {
 async fn run_compiler(app: tauri::AppHandle, node: String, args: Vec<String>) -> Result<i32, String> {
     let script = compiler_script(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut child = Command::new(&node)
-            .arg(&script)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("could not start {node}: {e}"))?;
+        let mut cmd = Command::new(&node);
+        cmd.arg(&script).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        runner::hide_window(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| format!("could not start {node}: {e}"))?;
         let mut handles = Vec::new();
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
@@ -310,21 +317,37 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::version_of;
-    use std::os::unix::fs::PermissionsExt;
 
-    fn script(name: &str, body: &str) -> String {
+    /// An executable that stands in for `<tool> --version`: `unix` is a /bin/sh script, `windows` a .cmd file.
+    fn script(name: &str, unix: &str, windows: &str) -> String {
         let p = std::env::temp_dir().join(format!("tb-ver-{}-{name}", std::process::id()));
-        std::fs::write(&p, body).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        let p = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&p, unix).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        #[cfg(windows)]
+        let p = {
+            let p = p.with_extension("cmd");
+            std::fs::write(&p, windows).unwrap();
+            p
+        };
+        let _ = (unix, windows);
         p.to_string_lossy().into_owned()
     }
 
     #[test]
     fn version_first_line_stdout_or_stderr() {
-        let a = script("a", "#!/bin/sh\necho 'mdbook v0.5.1'\necho more\n");
+        let a = script(
+            "a",
+            "#!/bin/sh\necho 'mdbook v0.5.1'\necho more\n",
+            "@echo off\r\necho mdbook v0.5.1\r\necho more\r\n",
+        );
         assert_eq!(version_of(&a, 5).unwrap(), "mdbook v0.5.1");
         let _ = std::fs::remove_file(&a);
-        let b = script("b", "#!/bin/sh\necho 'Python 3.12.1' >&2\n");
+        let b = script("b", "#!/bin/sh\necho 'Python 3.12.1' >&2\n", "@echo off\r\necho Python 3.12.1 1>&2\r\n");
         assert_eq!(version_of(&b, 5).unwrap(), "Python 3.12.1");
         let _ = std::fs::remove_file(&b);
         assert!(version_of("/nonexistent/tool", 5).is_err());
@@ -332,7 +355,7 @@ mod tests {
 
     #[test]
     fn version_times_out() {
-        let c = script("c", "#!/bin/sh\nsleep 5\n");
+        let c = script("c", "#!/bin/sh\nsleep 5\n", "@echo off\r\nping -n 6 127.0.0.1 >nul\r\n");
         assert_eq!(version_of(&c, 1).unwrap_err(), "timed out");
         let _ = std::fs::remove_file(&c);
     }

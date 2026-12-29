@@ -1,7 +1,6 @@
 //! Thin, non-interactive, time-limited git runner. All policy lives in the TypeScript layer.
-use crate::runner::{collect, killpg, text};
+use crate::runner::{collect, isolate, kill_strays, kill_tree, text};
 use serde::Serialize;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -31,8 +30,8 @@ pub fn run_git(git: &str, cwd: &str, args: &[String], timeout_secs: u64) -> Resu
         .env("GIT_PAGER", "cat")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
+        .stderr(Stdio::piped());
+    isolate(&mut cmd);
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
         cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
@@ -51,13 +50,13 @@ pub fn run_git(git: &str, cwd: &str, args: &[String], timeout_secs: u64) -> Resu
         }
         if start.elapsed() >= timeout {
             timed_out = true;
-            killpg(pid);
+            kill_tree(pid);
             let _ = child.kill();
             break child.wait().ok();
         }
         std::thread::sleep(Duration::from_millis(15));
     };
-    killpg(pid);
+    kill_strays(pid);
     let t = Instant::now();
     while !(h1.is_finished() && h2.is_finished()) && t.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(10));

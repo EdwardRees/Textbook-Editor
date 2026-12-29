@@ -74,6 +74,7 @@ impl ServerManager {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        crate::runner::hide_window(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("could not start {mdbook}: {e}"))?;
         let out = child.stdout.take();
         let err = child.stderr.take();
@@ -160,7 +161,11 @@ mod tests {
                 return Some(p.to_string());
             }
         }
-        std::env::var("PATH").ok()?.split(':').map(|d| format!("{d}/mdbook")).find(|p| Path::new(p).exists())
+        let name = if cfg!(windows) { "mdbook.exe" } else { "mdbook" };
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|d| d.join(name))
+            .find(|p| p.exists())
+            .map(|p| p.to_string_lossy().into_owned())
     }
 
     fn get(port: u16, path: &str) -> Option<(u16, String)> {
