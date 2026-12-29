@@ -26,6 +26,11 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # Tests shell out to a real mdbook (compiler builds, and a Rust `mdbook serve` test).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook
+
       - name: Install dependencies
         run: npm ci
 
