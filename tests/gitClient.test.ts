@@ -6,6 +6,13 @@ import { dirname, join } from "node:path";
 import { GitClient, type FileChange, type GitOutput, type GitRunner, type RepoRef } from "../app/src/lib/gitClient.ts";
 import { git, nodeGitRunner } from "./helpers/nodeGitRunner.ts";
 
+// NTFS forbids `"`, `*` and `?` in file names, so tests of those names only run off Windows.
+const WIN = process.platform === "win32";
+const QUOTED: Record<string, string> = WIN ? {} : { 'a "q".md': "q" };
+
+/** What git reports for a path: long (not 8.3 short) names, forward slashes. Identity on POSIX. */
+const canon = (p: string): string => realpathSync.native(p).replace(/\\/g, "/");
+
 const temps: string[] = [];
 after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
 
@@ -69,7 +76,7 @@ test("discover: repo at book root", async () => {
   assert.ok(r.repo);
   assert.equal(r.repo.prefix, "");
   assert.equal(r.repo.label, "Book");
-  assert.equal(r.repo.root, realpathSync(d));
+  assert.equal(r.repo.root, canon(d));
   assert.equal(r.repo.cwd, d);
   assert.ok(r.repo.gitDir.endsWith(".git"));
 });
@@ -79,7 +86,7 @@ test("discover: book as subdirectory of a larger repo", async () => {
   const r = await client().discover(join(d, "lib/book"), []);
   assert.ok(r.repo);
   assert.equal(r.repo.prefix, "lib/book/");
-  assert.equal(r.repo.root, realpathSync(d));
+  assert.equal(r.repo.root, canon(d));
 });
 
 test("discover: nested build/student repo listed; plain build/instructor folder not", async () => {
@@ -89,7 +96,7 @@ test("discover: nested build/student repo listed; plain build/instructor folder 
   assert.ok(r.repo);
   assert.equal(r.nested.length, 1);
   assert.equal(r.nested[0].label, "build/student");
-  assert.equal(r.nested[0].root, realpathSync(join(d, "build/student")));
+  assert.equal(r.nested[0].root, canon(join(d, "build/student")));
   assert.equal(r.nested[0].prefix, "");
 });
 
@@ -152,10 +159,10 @@ test("status: 600 untracked files -> 500 listed, hidden 100", async () => {
 
 test("status: names with spaces, unicode and quotes round-trip", async () => {
   const d = makeRepo({ "a.md": "a" });
-  write(d, { "my notes é.md": "n", 'a "q".md': "q" });
+  write(d, { "my notes é.md": "n", ...QUOTED });
   const s = await client().status(await repoOf(d));
   assert.ok(byPath(s.changes, "my notes é.md"), JSON.stringify(s.changes));
-  assert.ok(byPath(s.changes, 'a "q".md'), JSON.stringify(s.changes));
+  if (!WIN) assert.ok(byPath(s.changes, 'a "q".md'), JSON.stringify(s.changes));
 });
 
 // ---------- commit ----------
@@ -348,15 +355,15 @@ test("commit: message beginning with '-' and containing a newline is stored inta
 
 test("commit: a file named -weird.md and names with quotes/unicode commit", async () => {
   const d = makeRepo({ "a.md": "a" });
-  write(d, { "-weird.md": "w", 'a "q".md': "q", "my notes é.md": "n" });
+  write(d, { "-weird.md": "w", ...QUOTED, "my notes é.md": "n" });
   const c = client();
   const repo = await repoOf(d, c);
   const r = await c.commit(repo, (await c.status(repo)).changes, "odd names");
   assert.equal(r.ok, true, r.message);
-  assert.deepEqual(headFiles(d).sort(), ["-weird.md", 'a "q".md', "my notes é.md"].sort());
+  assert.deepEqual(headFiles(d).sort(), ["-weird.md", ...Object.keys(QUOTED), "my notes é.md"].sort());
 });
 
-test("commit: glob characters are literal", async () => {
+test("commit: glob characters are literal", { skip: WIN && "`*` is not a valid file name on Windows" }, async () => {
   const d = makeRepo({ "a.md": "a" });
   write(d, { "*.md": "star", "b.md": "b" });
   const c = client();
@@ -434,12 +441,12 @@ test("diff: 300 KB text diff is truncated with a note", async () => {
 
 test("diff: names with spaces, quotes, unicode and leading dash", async () => {
   const d = makeRepo({ "my notes é.md": "old\n", "-weird.md": "old\n" });
-  write(d, { "my notes é.md": "new\n", "-weird.md": "new\n", 'a "q".md': "q\n" });
+  write(d, { "my notes é.md": "new\n", "-weird.md": "new\n", ...(WIN ? {} : { 'a "q".md': "q\n" }) });
   const c = client();
   const repo = await repoOf(d, c);
   const s = await c.status(repo);
   for (const p of ["my notes é.md", "-weird.md"]) assert.match(await c.diff(repo, byPath(s.changes, p)!), /^\+new$/m, p);
-  assert.match(await c.diff(repo, byPath(s.changes, 'a "q".md')!), /^\+q$/m);
+  if (!WIN) assert.match(await c.diff(repo, byPath(s.changes, 'a "q".md')!), /^\+q$/m);
 });
 
 // ---------- operation in progress ----------
