@@ -5,3 +5,4 @@ dist-compiler
 .DS_Store
 .DS_Store
 /.claude
+/RELEASE.md
