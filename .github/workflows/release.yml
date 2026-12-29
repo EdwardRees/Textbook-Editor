@@ -39,4 +39,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          # The repo has both bun.lock and package-lock.json; without this the action picks bun, which isn't installed.
+          tauriScript: npm run tauri
           releaseId: ${{ github.event.release.id }}
