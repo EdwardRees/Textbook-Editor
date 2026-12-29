@@ -1,6 +1,7 @@
 {
   "name": "textbook-editor",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "Offline textbook editor: compiler for student and instructor mdbook editions",

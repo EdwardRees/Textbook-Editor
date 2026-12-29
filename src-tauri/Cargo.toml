@@ -2,6 +2,7 @@
 name = "textbook-editor"
 version = "1.0.0"
 description = "Offline textbook editor"
+license = "MIT"
 edition = "2021"
 
 [lib]
